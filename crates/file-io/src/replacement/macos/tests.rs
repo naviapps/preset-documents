@@ -95,7 +95,7 @@ fn approved_replacement_keeps_displaced_bytes_and_finder_tags() {
         .unwrap();
     assert_eq!(tag(&original, true), TAG_BYTES);
     let revision = capture(&path).unwrap();
-    let replacement = replace(&path, &revision, NEW, 64).unwrap();
+    let replacement = replace(&revision, NEW, 64).unwrap();
     let displaced = committed(replacement, DisplacedIdentity::MatchesApprovedFile);
     assert_eq!(
         displaced.parent().unwrap().parent().unwrap(),
@@ -124,7 +124,7 @@ fn approved_replacement_never_recreates_or_replaces_a_moved_destination() {
     };
 
     assert_eq!(
-        crate::replace_approved(&path, &approval, NEW, 64),
+        crate::replace_approved(&approval, NEW, 64),
         Err(Error::DestinationChanged)
     );
     assert_eq!(entries(), ["held.preset"]);
@@ -132,7 +132,7 @@ fn approved_replacement_never_recreates_or_replaces_a_moved_destination() {
 
     fs::write(&path, RIVAL).unwrap();
     assert_eq!(
-        crate::replace_approved(&path, &approval, NEW, 64),
+        crate::replace_approved(&approval, NEW, 64),
         Err(Error::DestinationChanged)
     );
     assert_eq!(entries(), ["held.preset", "preset.preset"]);
@@ -151,7 +151,7 @@ fn approved_replacement_rechecks_an_in_place_edit_before_staging() {
     fs::write(&path, edited).unwrap();
     assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(
-        crate::replace_approved(&path, &approval, NEW, 64),
+        crate::replace_approved(&approval, NEW, 64),
         Err(Error::DestinationChanged)
     );
     assert_eq!(fs::read(&path).unwrap(), edited);
@@ -165,16 +165,10 @@ fn approved_replacement_rejects_an_observed_stale_revision() {
     };
     let other = root.path().join("other.preset");
     fs::write(&other, RIVAL).unwrap();
-    assert_eq!(
-        replace(&other, &expected, NEW, 64),
-        Err(Error::DestinationChanged)
-    );
-    assert_eq!(fs::read(&other).unwrap(), RIVAL);
 
     let displaced = root.path().join("held.preset");
     assert_eq!(
         replace_inner(
-            &path,
             &expected,
             NEW,
             64,
@@ -191,16 +185,10 @@ fn approved_replacement_rejects_an_observed_stale_revision() {
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 3);
 
     fs::remove_file(&path).unwrap();
-    assert_eq!(
-        replace(&path, &expected, NEW, 64),
-        Err(Error::DestinationChanged)
-    );
+    assert_eq!(replace(&expected, NEW, 64), Err(Error::DestinationChanged));
     assert!(!path.exists());
     symlink(&other, &path).unwrap();
-    assert_eq!(
-        replace(&path, &expected, NEW, 64),
-        Err(Error::DestinationChanged)
-    );
+    assert_eq!(replace(&expected, NEW, 64), Err(Error::DestinationChanged));
     assert_eq!(fs::read_link(&path).unwrap(), other);
     assert_eq!(fs::read(&other).unwrap(), RIVAL);
 }
@@ -213,7 +201,6 @@ fn approved_replacement_does_not_create_if_destination_disappears_at_commit() {
     let original = root.path().join("held.preset");
     assert_eq!(
         replace_inner(
-            &path,
             &expected,
             NEW,
             64,
@@ -239,7 +226,6 @@ fn approved_replacement_keeps_every_final_gap_displacement() {
         let referent = root.path().join("referent.preset");
         fs::write(&referent, RIVAL).unwrap();
         let outcome = replace_inner(
-            &path,
             &expected,
             NEW,
             64,
@@ -285,7 +271,6 @@ fn approved_replacement_preserves_same_inode_edits_in_final_gap() {
     };
     let modification_time = fs::metadata(&path).unwrap().modified().unwrap();
     let outcome = replace_inner(
-        &path,
         &expected,
         NEW,
         64,

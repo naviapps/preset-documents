@@ -87,18 +87,17 @@ pub fn capture_replacement(path: &Path) -> Result<ReplacementRevision, Error> {
 /// sibling recovery directory. Do not delete it automatically, including after a matching identity.
 /// The directory path is the last observed location, and the prior item is not an immutable copy.
 pub fn replace_approved(
-    path: &Path,
     revision: &ReplacementRevision,
     bytes: &[u8],
     maximum: usize,
 ) -> Result<ReplacementOutcome, Error> {
     #[cfg(target_os = "macos")]
     {
-        macos::replace(path, revision, bytes, maximum)
+        macos::replace(revision, bytes, maximum)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (path, revision, bytes, maximum);
+        let _ = (revision, bytes, maximum);
         Err(Error::ApprovedReplacementUnsupported)
     }
 }

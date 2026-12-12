@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 // Native ABI version returned by `preset_documents_abi_version`.
-#define PRESET_DOCUMENTS_ABI_VERSION 2u
+#define PRESET_DOCUMENTS_ABI_VERSION 3u
 
 // Owns the result bytes and their status. Release with `preset_documents_buffer_free`.
 typedef struct PresetDocumentsBuffer PresetDocumentsBuffer;
@@ -34,7 +34,7 @@ uint32_t preset_documents_abi_version(void);
 // Dispatches a document, format, timestamp or file operation. Free each result
 // owner once. Status 0 denotes successful result bytes and status 1 error JSON.
 //
-// Operation 1 validates a format. Operation 12 validates a portable format JSON
+// Operation 12 validates a portable format JSON
 // object with `identifier`, `minimumSupportedVersion` and `currentVersion`. It
 // rejects duplicate, unknown or missing fields and returns canonical format JSON.
 // Supply UTF-8 data and no options to operation 12.
@@ -48,12 +48,10 @@ uint32_t preset_documents_abi_version(void);
 // reports the limit plus one. Whole-input byte, Unicode/string and depth checks
 // run first. Excess elements are left unvalidated once the count limit is reached.
 //
-// Operation 4 returns the canonical validated `Limits` JSON from `data`. For
-// operations 1 and 4, pass NULL and zero for options. Validate limits before
-// invoking host payload encoders. Operation 13 checks limits and the full typed
-// collection count before host encoding. Pass `{limits,documentCount}` as UTF-8
-// data and no options. Success returns empty bytes. Saved JSON still goes through
-// its normal validation. Operation 13 requires a matching native library.
+// Operation 13 preflights host serialization. Pass `{limits,documentCount?}`
+// as UTF-8 data and no options. The optional count checks the full typed
+// collection size. Success returns empty bytes. Serialized documents still go
+// through normal validation.
 //
 // Operation 11 writes completed UTF-8 JSON from a typed serializer. It takes
 // the same options as operation 3 and compacts JSON string token escapes before
@@ -80,15 +78,12 @@ uint32_t preset_documents_abi_version(void);
 // Operation 10 checks the write budget without file I/O. Pass empty data and
 // `{byteCount,maximumByteCount}` options. It returns empty bytes on success and
 // `outputTooLarge` when the budget is exceeded. Use a matching native library.
-// Operations 6, 7 and 9 still validate the submitted payload.
+// The file write commands still validate the submitted payload.
 //
 // Operation 8 captures a revision for approved replacement on local macOS APFS.
 // Pass empty data and `{path}` options with an absolute UTF-8 path. Keep the
 // opaque result bytes unchanged for the approval flow. They supply neither a
 // persistent lock nor permission. Pass the revision to `preset_documents_replace_approved`.
-// Legacy operation 9 takes replacement bytes and `{path,maximumByteCount,revision}`
-// options. Its path must match the captured path exactly. See
-// `preset_documents_replace_approved` for replacement outcomes and recovery.
 //
 // # Safety
 // Inputs must be readable for their lengths and remain unchanged during this

@@ -140,12 +140,8 @@ public enum PresetJSONCodec {
     _ value: Value, root: String, limits: PresetDocumentLimits, documentCount: Int? = nil
   ) throws -> Data {
     let encoder = JSONEncoder()
-    if let documentCount {
-      let collection = TypedCollection(limits: limits, documentCount: documentCount)
-      _ = try PresetDocumentsNative.process(13, data: encoder.encode(collection))
-    } else {
-      _ = try PresetDocumentsNative.process(4, data: encoder.encode(limits))
-    }
+    let preflight = EncodePreflight(limits: limits, documentCount: documentCount)
+    _ = try PresetDocumentsNative.process(13, data: encoder.encode(preflight))
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     encoder.dateEncodingStrategy = .iso8601
     let input = try encoder.encode(value)
@@ -215,9 +211,9 @@ public enum PresetJSONCodec {
     }
   }
 
-  private struct TypedCollection: Encodable {
+  private struct EncodePreflight: Encodable {
     let limits: PresetDocumentLimits
-    let documentCount: Int
+    let documentCount: Int?
   }
 
   private struct EncodedDocument<Payload: Encodable>: Encodable {

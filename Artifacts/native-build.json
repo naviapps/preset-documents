@@ -1,6 +1,6 @@
 {
   "abiProbeArchitecture": "arm64",
-  "abiVersion": 2,
+  "abiVersion": 3,
   "architectures": [
     "arm64",
     "x86_64"
@@ -3315,15 +3315,15 @@
     "crates/core/Cargo.toml": "3a61fc6674ef7792643a18e8a621bc01b29578cb5c3d31a2a3989a9f93ca9e6f",
     "crates/core/src/lib.rs": "d51e4339e80a65b3be960295edbad1e2458957b0b3c203e34b3d8b8eb8f1d3e8",
     "crates/ffi/Cargo.toml": "59eebe0a4b6304c34466c41c75c8032382752fd22efdab9b74ef0a2958c3aba7",
-    "crates/ffi/include/preset_documents.h": "86941eda6b518148e3752b9ed643ffc93e9d2d4fc4b373804a13e54873c033dc",
+    "crates/ffi/include/preset_documents.h": "dfda6ccf681649756762fd51c25eec3d2b487973e18307ee79d1ad16a3d69ceb",
     "crates/ffi/module.modulemap": "31a7b1e68a9d975eecd934f16fd593e8283b991a8c665c23cc28ce222227073e",
-    "crates/ffi/src/lib.rs": "3e56696fa6b9b6014b385ada7ab7be252083c2ffea79ec6ca5cabfe8276d5e1c",
+    "crates/ffi/src/lib.rs": "9915a15a204fdb26b6b767bb0a27d41e6a1157e617daf68064a2c1b9576c9abb",
     "crates/file-io/Cargo.toml": "f3a34406e48b526795c0dda11d8452ada601c6f71ffe780c7013ec846798e36c",
     "crates/file-io/src/finder_tags.rs": "102bec56a77be456e8b4168f27f8e618b78964571b28f27d69cc1b155fe1cf8c",
     "crates/file-io/src/lib.rs": "3cd50579d105f3927ec0fbf672c40ce14a73633980d4e0f9e1bab382cc2ade02",
     "crates/file-io/src/no_replace.rs": "566d358ea28acdc37e2e0009467a6307ce6f48ba6f02ac9105893c0d7f7962e7",
-    "crates/file-io/src/replacement.rs": "49ac7923d784f08fe76c16958bb7f1e68f2fe7c749ab4e0f429f2760bb1b96dd",
-    "crates/file-io/src/replacement/macos.rs": "16fa3b663308d5b621df6098179e1e961bbe9d8340dc603318607215cacddf16",
+    "crates/file-io/src/replacement.rs": "939bde17509a097f8840f164cac758941bd03a2f795c4730689f3ddcd1453df3",
+    "crates/file-io/src/replacement/macos.rs": "408ec335331836d93b205ffcfda289a624678d4d7121e89a7821bee8e53e5229",
     "rust-toolchain.toml": "6b1cf8341d9a08d76c6deb1e9df90a0b208d0ef0d00ee05e0173e9cd4f0f425d",
     "sdk-tooling.toml#native": "21129806d85beff3add9e8d2de1117b69f0c0a05b0c4376cc9484b57709fb494"
   },
@@ -3334,12 +3334,12 @@
     "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Headers": "036ae9446c4f0c59046671d1d96e2de4f606b340d8a5c1927b2d51bc293e0365",
     "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Modules": "278b6b2d8f8418e2e4877a67a109b6e3865174e4fa7405870a643e95cbc2f783",
     "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Resources": "c213ee8e9c523538d862da3e5716b64bf090f6a1be08914954ae33cfbda7dbb2",
-    "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/CPresetDocuments": "46030e3fa3394751422daf55e5acf6032609f7b6e8fa0f1187b93a96dd478472",
-    "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/Headers/preset_documents.h": "86941eda6b518148e3752b9ed643ffc93e9d2d4fc4b373804a13e54873c033dc",
+    "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/CPresetDocuments": "0c6c05fa083a499164c6c7d4a6a57f6d4e5273e9cec90e866b2056941e71d774",
+    "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/Headers/preset_documents.h": "dfda6ccf681649756762fd51c25eec3d2b487973e18307ee79d1ad16a3d69ceb",
     "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/Modules/module.modulemap": "31a7b1e68a9d975eecd934f16fd593e8283b991a8c665c23cc28ce222227073e",
     "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/Resources/Info.plist": "ffcfc2dd703924ed531ee18d8a87bb5217bdeba3199a45483e4443eecbc0c4ab",
     "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/Resources/ThirdPartyNotices.txt": "b4693b91be82587b70a44464d6a4d8523460e2e118aaf42b2e100551284553a1",
-    "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/_CodeSignature/CodeResources": "e80967a3661faa956e71544161c03ce3c32dafa76d8cbd9f0f09818639c8691e",
+    "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/_CodeSignature/CodeResources": "1847ffa6f05a8e1fb97a2fa9af5a58cfc1aeeb675e39d4c6d9fec71a5feda580",
     "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/Current": "ee26006c07174064a7bed9b283a8b016d74a295e05c4e23a1846538d69b23c5f"
   },
   "productionSources": [

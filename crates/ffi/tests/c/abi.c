@@ -126,10 +126,11 @@ static void approved_replacement(void) {
     assert_fixture(original, "original");
 
     text_result(8, NULL, capture, 0, revision, sizeof revision);
-    /* Old callers may still send a separate, byte-exact path in operation 9. */
-    approval_options(replacement, sizeof replacement, original, revision);
+    /* Retired operation 9 must not exchange an approved destination. */
+    approval_options(replacement, sizeof replacement, target, revision);
     text_result(9, "new", replacement, 1, result, sizeof result);
-    assert(strcmp(result, "{\"code\":\"destinationChanged\"}") == 0);
+    assert(strcmp(result, "{\"code\":\"invalidConfiguration\"}") == 0);
+    assert_fixture(target, "another file");
     replace_result("new", revision, 0, result, sizeof result);
     assert(strstr(result, "\"state\":\"committed\"") != NULL);
     assert(strstr(result, "\"displacedIdentity\":\"matchesApprovedFile\"") != NULL);
@@ -238,17 +239,21 @@ int main(void) {
     const char *format = "{\"identifier\":\"com.example.presets\",\"minimumSupportedVersion\":1,"
                          "\"currentVersion\":1}";
     char result[256];
-    text_result(1, format, NULL, 0, result, sizeof result);
+    text_result(12, format, NULL, 0, result, sizeof result);
     assert(strcmp(result, format) == 0);
+    text_result(1, format, NULL, 1, result, sizeof result);
+    assert(strcmp(result, "{\"code\":\"invalidConfiguration\"}") == 0);
     const char *limits =
         "{\"maximumDepth\":128,\"maximumDocumentCount\":1,\"maximumByteCount\":4096}";
-    const char *canonical_limits =
-        "{\"maximumByteCount\":4096,\"maximumDocumentCount\":1,\"maximumDepth\":128}";
-    text_result(4, limits, NULL, 0, result, sizeof result);
-    assert(strcmp(result, canonical_limits) == 0);
-    const char *invalid_limits =
-        "{\"maximumByteCount\":4096,\"maximumDocumentCount\":1,\"maximumDepth\":0}";
-    text_result(4, invalid_limits, "", 1, result, sizeof result);
+    text_result(4, limits, NULL, 1, result, sizeof result);
+    assert(strcmp(result, "{\"code\":\"invalidConfiguration\"}") == 0);
+    const char *valid_preflight =
+        "{\"limits\":{\"maximumByteCount\":4096,\"maximumDocumentCount\":1,\"maximumDepth\":128}}";
+    text_result(13, valid_preflight, NULL, 0, result, sizeof result);
+    assert(result[0] == '\0');
+    const char *invalid_preflight =
+        "{\"limits\":{\"maximumByteCount\":4096,\"maximumDocumentCount\":1,\"maximumDepth\":0}}";
+    text_result(13, invalid_preflight, NULL, 1, result, sizeof result);
     assert(strcmp(result, "{\"code\":\"invalidConfiguration\"}") == 0);
     preset_documents_buffer_free(NULL);
     document_codec_routes();

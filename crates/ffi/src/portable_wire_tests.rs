@@ -172,7 +172,6 @@ fn approval_rejects_malformed_wire_arguments_without_touching_the_fixture() {
     let fixture = Fixture::new();
     let path = fixture.0.join("日本語.preset");
     let capture = json!({"path": path}).to_string();
-    let replace = json!({"path": path, "maximumByteCount": 10, "revision": []}).to_string();
     for (operation, data, arguments) in [
         (8, b"".as_slice(), r#"["file.preset"]"#.to_owned()),
         (8, b"", r#"{"path":"file.preset"}"#.to_owned()),
@@ -182,12 +181,6 @@ fn approval_rejects_malformed_wire_arguments_without_touching_the_fixture() {
             8,
             b"",
             json!({"path": format!("{}\0", path.display())}).to_string(),
-        ),
-        (9, b"input", replace),
-        (
-            9,
-            b"",
-            json!({"path": path, "maximumByteCount": 10, "revision": null}).to_string(),
         ),
     ] {
         assert_eq!(

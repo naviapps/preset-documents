@@ -204,7 +204,7 @@ public sealed class PresetFormat
     public PresetFormat(string identifier, long minimumSupportedVersion = 1, long currentVersion = 1)
     {
         _fields = new(identifier, minimumSupportedVersion, currentVersion);
-        _canonicalJson = Native.Call(1, JsonSerializer.SerializeToUtf8Bytes(_fields, PresetWireJson.Default.FormatFields));
+        _canonicalJson = Native.Call(12, JsonSerializer.SerializeToUtf8Bytes(_fields, PresetWireJson.Default.FormatFields));
     }
 
     private PresetFormat(FormatFields fields, byte[] canonicalJson)
@@ -316,9 +316,9 @@ public static class PresetJsonCodec
     {
         limits ??= new();
         var options = new EnvelopeOptions(null, limits, root);
-        _ = Native.Call(4, JsonSerializer.SerializeToUtf8Bytes(limits, PresetWireJson.Default.PresetDocumentLimits));
+        CheckPreflight(limits);
         if (documentCount is not null)
-            _ = Native.Call(13, JsonSerializer.SerializeToUtf8Bytes(new CollectionCount(limits, documentCount()), PresetWireJson.Default.CollectionCount));
+            CheckPreflight(limits, documentCount());
         // Allow the first excess level to reach Rust, including when a deeper
         // graph makes managed serialization stop. This is not a native limit.
         int transportDepth = (int)Math.Clamp((long)limits.MaximumDepth + 1, 1, int.MaxValue);
@@ -343,6 +343,10 @@ public static class PresetJsonCodec
         writer.Flush();
         return Native.Call(11, output.WrittenSpan, options, PresetWireJson.Default.EnvelopeOptions);
     }
+    private static void CheckPreflight(PresetDocumentLimits limits, int? documentCount = null)
+        => Native.Call(13, JsonSerializer.SerializeToUtf8Bytes(new EncodePreflight(limits, documentCount),
+            PresetWireJson.Default.EncodePreflight));
+
     private static T DecodeValue<T>(byte[] input, PresetFormat format, string root, PresetDocumentLimits? limits)
     {
         limits ??= new();

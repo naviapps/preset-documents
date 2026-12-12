@@ -110,13 +110,15 @@ final class PresetDocumentsNativeOwnershipTests: XCTestCase {
       XCTAssertEqual(try PresetDocumentsNative.consume(owner), Data())
     }
     XCTAssertEqual(try Data(contentsOf: file), Data())
-    let limits = PresetDocumentLimits(maximumByteCount: 4096)
-    let small = try PresetDocumentsNative.consume(
-      nativeReply(4, data: JSONEncoder().encode(limits)))
-    XCTAssertEqual(try JSONDecoder().decode(PresetDocumentLimits.self, from: small), limits)
+    let portable = Data(
+      #"{"identifier":"com.example.after-error","minimumSupportedVersion":1,"currentVersion":1}"#
+        .utf8)
+    let small = try PresetDocumentsNative.consume(nativeReply(12, data: portable))
+    XCTAssertEqual(small, portable)
+    let invalidPreflight = Data(
+      #"{"limits":{"maximumByteCount":0,"maximumDocumentCount":1,"maximumDepth":128}}"#.utf8)
     XCTAssertThrowsError(
-      try PresetDocumentsNative.consume(
-        nativeReply(4, data: JSONEncoder().encode(PresetDocumentLimits(maximumByteCount: 0))))
+      try PresetDocumentsNative.consume(nativeReply(13, data: invalidPreflight))
     ) {
       XCTAssertEqual($0 as? PresetDocumentError, .invalidConfiguration)
     }

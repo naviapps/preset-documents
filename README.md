@@ -142,7 +142,8 @@ product import/export decisions. Errors expose an I/O kind without paths/content
 For user-confirmed replacement on local macOS APFS, capture the regular file
 with Swift `PresetDocumentFiles.captureReplacement(at:)` before asking for
 approval, and pass that observation to `replaceApproved(_:with:maximumByteCount:)`.
-Rust exposes the same opt-in flow as `capture_replacement` and `replace_approved`.
+Rust exposes the same opt-in flow as `capture_replacement` and
+`replace_approved(&revision, bytes, maximum)`. The revision supplies the destination path.
 .NET exposes it as `CaptureReplacementAsync` and `ReplaceApprovedAsync` on
 `PresetDocumentFiles`.
 The native adapter binds the observed parent and file revision to the path,
@@ -292,10 +293,14 @@ Swift result `Data` owns its bytes independently of later native calls or file c
 Its storage releases a transferred native buffer when it no longer needs the bytes;
 empty results release their native buffer immediately.
 
-Use the native artifact from the same revision as the bindings. See the
-[shipped C header](Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/Headers/preset_documents.h)
-for dispatcher options, approved replacement and the legacy JSON contract.
-Swift and .NET carry captured revisions as opaque bytes for the approval flow.
+Use the native artifact from the same revision as the bindings. In ABI 3, use
+operation 12 to validate formats and operation 13 to validate limits and the
+optional typed document count before host serialization. Use operation 8 to
+capture a replacement revision and pass those bytes to
+`preset_documents_replace_approved`. The revision supplies the destination path.
+C clients moving from ABI 2 must replace operations 1, 4 and 9 with these calls.
+The [shipped C header](Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/Headers/preset_documents.h)
+describes each input and result.
 
 ## Development and acceptance
 

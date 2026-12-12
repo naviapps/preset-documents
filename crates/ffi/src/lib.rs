@@ -10,7 +10,7 @@ use std::path::Path;
 const MAXIMUM_OPTIONS_BYTES: usize = 16 * 1024;
 
 /// Native ABI version returned by `preset_documents_abi_version`.
-pub const PRESET_DOCUMENTS_ABI_VERSION: u32 = 2u32;
+pub const PRESET_DOCUMENTS_ABI_VERSION: u32 = 3u32;
 
 /// Owns the result bytes and their status. Release with `preset_documents_buffer_free`.
 pub struct Buffer {
@@ -72,15 +72,6 @@ struct CaptureReplacementOptions {
     path: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ReplaceApprovedOptions<'a> {
-    path: String,
-    maximum_byte_count: usize,
-    #[serde(borrow)]
-    revision: &'a RawValue,
-}
-
 fn configuration_object<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, Error> {
     // A derived struct deserializer may also accept a positional sequence.
     if bytes
@@ -107,146 +98,116 @@ pub extern "C" fn preset_documents_abi_version() -> u32 {
     PRESET_DOCUMENTS_ABI_VERSION
 }
 
-fn apply_replacement<'a>(
-    path: &Path,
-    revision: &ReplacementRevision,
-    maximum_byte_count: usize,
-    length: usize,
-    borrow_data: impl FnOnce() -> &'a [u8],
-) -> Result<Vec<u8>, Error> {
-    if !cfg!(target_os = "macos") {
-        return Err(Error::ApprovedReplacementUnsupported);
-    }
-    validate_write_size(length, maximum_byte_count)?;
-    let outcome = replace_approved(path, revision, borrow_data(), maximum_byte_count)?;
-    serde_json::to_vec(&outcome).map_err(|_| Error::NativeFailure)
-}
-
 fn process<'a>(
     operation: u32,
     options: &[u8],
     length: usize,
     borrow_data: impl FnOnce() -> &'a [u8],
 ) -> Result<Vec<u8>, Error> {
-    if operation == 8 {
-        if length != 0 {
-            return Err(Error::InvalidConfiguration);
+    match operation {
+        2 | 3 | 11 => {
+            let options: Options =
+                serde_json::from_slice(options).map_err(|_| Error::InvalidConfiguration)?;
+            let format = options.format.as_ref();
+            if operation == 2 && format.is_none() {
+                return Err(Error::InvalidConfiguration);
+            }
+            let data = borrow_data();
+            if operation == 11 {
+                preset_documents::encode_typed_documents(
+                    data,
+                    format,
+                    &options.limits,
+                    options.root,
+                )
+            } else {
+                preset_documents::encode_document_envelopes(
+                    data,
+                    format,
+                    &options.limits,
+                    options.root,
+                )
+            }
         }
-        let options: CaptureReplacementOptions = configuration_object(options)?;
-        let revision = capture_replacement(replacement_path(&options.path)?)?;
-        return serde_json::to_vec(&revision).map_err(|_| Error::NativeFailure);
-    }
-    if operation == 9 {
-        let options: ReplaceApprovedOptions<'_> = configuration_object(options)?;
-        let path = replacement_path(&options.path)?;
-        let revision: ReplacementRevision =
-            configuration_object(options.revision.get().as_bytes())?;
-        return apply_replacement(
-            path,
-            &revision,
-            options.maximum_byte_count,
-            length,
-            borrow_data,
-        );
-    }
-
-    if operation == 10 {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct WriteBudget {
-            byte_count: usize,
-            maximum_byte_count: usize,
+        5..=7 => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct FileOptions {
+                path: String,
+                maximum_byte_count: usize,
+            }
+            let options: FileOptions =
+                serde_json::from_slice(options).map_err(|_| Error::InvalidConfiguration)?;
+            let path = Path::new(&options.path);
+            if !path.is_absolute() {
+                return Err(Error::InvalidConfiguration);
+            }
+            if operation == 5 {
+                return preset_documents_file_io::read(path, options.maximum_byte_count);
+            }
+            validate_write_size(length, options.maximum_byte_count)?;
+            let data = borrow_data();
+            if operation == 7 {
+                preset_documents_file_io::write_new(path, data, options.maximum_byte_count)?;
+            } else {
+                preset_documents_file_io::write_atomically(path, data, options.maximum_byte_count)?;
+            }
+            Ok(Vec::new())
         }
-        if length != 0 {
-            return Err(Error::InvalidConfiguration);
+        8 => {
+            if length != 0 {
+                return Err(Error::InvalidConfiguration);
+            }
+            let options: CaptureReplacementOptions = configuration_object(options)?;
+            let revision = capture_replacement(replacement_path(&options.path)?)?;
+            serde_json::to_vec(&revision).map_err(|_| Error::NativeFailure)
         }
-        let options: WriteBudget = configuration_object(options)?;
-        validate_write_size(options.byte_count, options.maximum_byte_count)?;
-        return Ok(Vec::new());
-    }
-
-    if (5..=7).contains(&operation) {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct FileOptions {
-            path: String,
-            maximum_byte_count: usize,
+        10 => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct WriteBudget {
+                byte_count: usize,
+                maximum_byte_count: usize,
+            }
+            if length != 0 {
+                return Err(Error::InvalidConfiguration);
+            }
+            let budget: WriteBudget = configuration_object(options)?;
+            validate_write_size(budget.byte_count, budget.maximum_byte_count)?;
+            Ok(Vec::new())
         }
-        let options: FileOptions =
-            serde_json::from_slice(options).map_err(|_| Error::InvalidConfiguration)?;
-        let path = Path::new(&options.path);
-        if !path.is_absolute() {
-            return Err(Error::InvalidConfiguration);
-        }
-        if operation == 5 {
-            return preset_documents_file_io::read(path, options.maximum_byte_count);
-        }
-        validate_write_size(length, options.maximum_byte_count)?;
-        let data = borrow_data();
-        return if operation == 7 {
-            preset_documents_file_io::write_new(path, data, options.maximum_byte_count)
-                .map(|_| Vec::new())
-        } else {
-            preset_documents_file_io::write_atomically(path, data, options.maximum_byte_count)
-                .map(|_| Vec::new())
-        };
-    }
-
-    if operation == 14 {
-        if !options.is_empty() {
-            return Err(Error::InvalidConfiguration);
-        }
-        let text = std::str::from_utf8(borrow_data()).map_err(|_| Error::InvalidDocument)?;
-        let projection = preset_documents::project_metadata_timestamp(text)?;
-        return serde_json::to_vec(&projection).map_err(|_| Error::NativeFailure);
-    }
-
-    let data = borrow_data();
-    if matches!(operation, 1 | 12) {
-        let format: Format = if operation == 12 {
+        12 => {
             if !options.is_empty() {
                 return Err(Error::InvalidConfiguration);
             }
-            configuration_object(data)?
-        } else {
-            serde_json::from_slice(data).map_err(|_| Error::InvalidConfiguration)?
-        };
-        format.validate()?;
-        return serde_json::to_vec(&format).map_err(|_| Error::NativeFailure);
-    }
-    if operation == 4 {
-        let limits: Limits =
-            serde_json::from_slice(data).map_err(|_| Error::InvalidConfiguration)?;
-        limits.validate()?;
-        return serde_json::to_vec(&limits).map_err(|_| Error::NativeFailure);
-    }
-    if operation == 13 {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct TypedCollection<'a> {
-            #[serde(borrow)]
-            limits: &'a RawValue,
-            document_count: usize,
+            let format: Format = configuration_object(borrow_data())?;
+            format.validate()?;
+            serde_json::to_vec(&format).map_err(|_| Error::NativeFailure)
         }
-        if !options.is_empty() {
-            return Err(Error::InvalidConfiguration);
+        13 => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct EncodePreflight<'a> {
+                #[serde(borrow)]
+                limits: &'a RawValue,
+                document_count: Option<usize>,
+            }
+            if !options.is_empty() {
+                return Err(Error::InvalidConfiguration);
+            }
+            let preflight: EncodePreflight<'_> = configuration_object(borrow_data())?;
+            let limits: Limits = configuration_object(preflight.limits.get().as_bytes())?;
+            limits.validate_document_count(preflight.document_count.unwrap_or_default())?;
+            Ok(Vec::new())
         }
-        let collection: TypedCollection<'_> = configuration_object(data)?;
-        let limits: Limits = configuration_object(collection.limits.get().as_bytes())?;
-        limits.validate_document_count(collection.document_count)?;
-        return Ok(Vec::new());
-    }
-    let options: Options =
-        serde_json::from_slice(options).map_err(|_| Error::InvalidConfiguration)?;
-    let format = options.format.as_ref();
-    if operation == 2 && format.is_none() {
-        return Err(Error::InvalidConfiguration);
-    }
-    match operation {
-        2 | 3 => {
-            preset_documents::encode_document_envelopes(data, format, &options.limits, options.root)
+        14 => {
+            if !options.is_empty() {
+                return Err(Error::InvalidConfiguration);
+            }
+            let text = std::str::from_utf8(borrow_data()).map_err(|_| Error::InvalidDocument)?;
+            let projection = preset_documents::project_metadata_timestamp(text)?;
+            serde_json::to_vec(&projection).map_err(|_| Error::NativeFailure)
         }
-        11 => preset_documents::encode_typed_documents(data, format, &options.limits, options.root),
         _ => Err(Error::InvalidConfiguration),
     }
 }
@@ -254,7 +215,7 @@ fn process<'a>(
 /// Dispatches a document, format, timestamp or file operation. Free each result
 /// owner once. Status 0 denotes successful result bytes and status 1 error JSON.
 ///
-/// Operation 1 validates a format. Operation 12 validates a portable format JSON
+/// Operation 12 validates a portable format JSON
 /// object with `identifier`, `minimumSupportedVersion` and `currentVersion`. It
 /// rejects duplicate, unknown or missing fields and returns canonical format JSON.
 /// Supply UTF-8 data and no options to operation 12.
@@ -268,12 +229,10 @@ fn process<'a>(
 /// reports the limit plus one. Whole-input byte, Unicode/string and depth checks
 /// run first. Excess elements are left unvalidated once the count limit is reached.
 ///
-/// Operation 4 returns the canonical validated `Limits` JSON from `data`. For
-/// operations 1 and 4, pass NULL and zero for options. Validate limits before
-/// invoking host payload encoders. Operation 13 checks limits and the full typed
-/// collection count before host encoding. Pass `{limits,documentCount}` as UTF-8
-/// data and no options. Success returns empty bytes. Saved JSON still goes through
-/// its normal validation. Operation 13 requires a matching native library.
+/// Operation 13 preflights host serialization. Pass `{limits,documentCount?}`
+/// as UTF-8 data and no options. The optional count checks the full typed
+/// collection size. Success returns empty bytes. Serialized documents still go
+/// through normal validation.
 ///
 /// Operation 11 writes completed UTF-8 JSON from a typed serializer. It takes
 /// the same options as operation 3 and compacts JSON string token escapes before
@@ -300,15 +259,12 @@ fn process<'a>(
 /// Operation 10 checks the write budget without file I/O. Pass empty data and
 /// `{byteCount,maximumByteCount}` options. It returns empty bytes on success and
 /// `outputTooLarge` when the budget is exceeded. Use a matching native library.
-/// Operations 6, 7 and 9 still validate the submitted payload.
+/// The file write commands still validate the submitted payload.
 ///
 /// Operation 8 captures a revision for approved replacement on local macOS APFS.
 /// Pass empty data and `{path}` options with an absolute UTF-8 path. Keep the
 /// opaque result bytes unchanged for the approval flow. They supply neither a
 /// persistent lock nor permission. Pass the revision to `preset_documents_replace_approved`.
-/// Legacy operation 9 takes replacement bytes and `{path,maximumByteCount,revision}`
-/// options. Its path must match the captured path exactly. See
-/// `preset_documents_replace_approved` for replacement outcomes and recovery.
 ///
 /// # Safety
 /// Inputs must be readable for their lengths and remain unchanged during this
@@ -323,7 +279,7 @@ pub unsafe extern "C" fn preset_documents_process(
     options_length: usize,
 ) -> *mut Buffer {
     owned_result(|| {
-        if !matches!(operation, 6 | 7 | 9) && length > preset_documents::MAXIMUM_BYTES {
+        if !matches!(operation, 6 | 7) && length > preset_documents::MAXIMUM_BYTES {
             return Err(Error::InputTooLarge {
                 byte_count: length,
                 maximum_byte_count: preset_documents::MAXIMUM_BYTES,
@@ -384,10 +340,17 @@ pub unsafe extern "C" fn preset_documents_replace_approved(
         }
         let revision: ReplacementRevision =
             configuration_object(unsafe { input_bytes(revision, revision_length) })?;
-        let path = replacement_path(revision.captured_path())?;
-        apply_replacement(path, &revision, maximum_byte_count, length, || unsafe {
-            input_bytes(data, length)
-        })
+        replacement_path(revision.captured_path())?;
+        if !cfg!(target_os = "macos") {
+            return Err(Error::ApprovedReplacementUnsupported);
+        }
+        validate_write_size(length, maximum_byte_count)?;
+        let outcome = replace_approved(
+            &revision,
+            unsafe { input_bytes(data, length) },
+            maximum_byte_count,
+        )?;
+        serde_json::to_vec(&outcome).map_err(|_| Error::NativeFailure)
     })
 }
 
@@ -458,6 +421,14 @@ mod tests {
     fn typed_collection_checks_full_count_after_validating_limits() {
         for (input, result) in [
             (
+                br#"{"limits":{"maximumByteCount":64,"maximumDocumentCount":1,"maximumDepth":8}}"#.as_slice(),
+                Ok(Vec::new()),
+            ),
+            (
+                br#"{"limits":{"maximumByteCount":0,"maximumDocumentCount":1,"maximumDepth":8},"documentCount":null}"#,
+                Err(Error::InvalidConfiguration),
+            ),
+            (
                 br#"{"limits":{"maximumByteCount":64,"maximumDocumentCount":1,"maximumDepth":8},"documentCount":0}"#.as_slice(),
                 Ok(Vec::new()),
             ),
@@ -505,10 +476,6 @@ mod tests {
         );
 
         let positional = br#"["com.example.presets",2,3]"#;
-        assert_eq!(
-            process(1, &[], positional.len(), || positional),
-            Ok(canonical.to_vec())
-        );
         for input in [
             positional.as_slice(),
             br#"null"#,

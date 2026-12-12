@@ -57,7 +57,7 @@ internal static partial class Native
 
     private static void RequireMatchingAbi()
     {
-        if (AbiVersion() != 2) throw new InvalidOperationException("Native preset ABI mismatch.");
+        if (AbiVersion() != 3) throw new InvalidOperationException("Native preset ABI mismatch.");
     }
 
     private static unsafe TResult ReadResult<TResult>(IntPtr owner, Func<ReadOnlySpan<byte>, TResult> project)

@@ -266,16 +266,14 @@ pub(super) fn capture(path: &Path) -> Result<ReplacementRevision, Error> {
 }
 
 pub(super) fn replace(
-    path: &Path,
     expected: &ReplacementRevision,
     bytes: &[u8],
     maximum: usize,
 ) -> Result<ReplacementOutcome, Error> {
-    replace_inner(path, expected, bytes, maximum, || {}, || {})
+    replace_inner(expected, bytes, maximum, || {}, || {})
 }
 
 fn replace_inner(
-    path: &Path,
     expected: &ReplacementRevision,
     bytes: &[u8],
     maximum: usize,
@@ -283,9 +281,8 @@ fn replace_inner(
     before_exchange: impl FnOnce(),
 ) -> Result<ReplacementOutcome, Error> {
     validate_write_size(bytes.len(), maximum)?;
-    if valid_path(path)? != expected.path {
-        return Err(Error::DestinationChanged);
-    }
+    let path = Path::new(expected.captured_path());
+    valid_path(path)?;
     let parent = Parent::open(path)?;
     parent.require_current(expected)?;
     parent.require_local_apfs()?;
