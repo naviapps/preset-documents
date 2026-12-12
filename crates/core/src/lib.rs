@@ -871,6 +871,27 @@ impl io::Write for BoundedOutput<'_> {
 /// Normalizes the envelope to UTF-8 JSON without interpreting payload schemas.
 /// Output is checked independently because normalization may change byte length.
 pub fn encode(documents: &[Document], limits: &Limits, root: Root) -> Result<Vec<u8>, Error> {
+    encode_documents(documents, None, limits, root).map(Cow::into_owned)
+}
+
+/// Normalize a host-reviewed collection or document, reusing its original
+/// bytes when they match the encoded result. Edited payloads and envelopes
+/// receive an owned result, subject to the same checks as `encode`.
+pub fn encode_reusing_input<'a>(
+    documents: &[Document],
+    input: &'a [u8],
+    limits: &Limits,
+    root: Root,
+) -> Result<Cow<'a, [u8]>, Error> {
+    encode_documents(documents, Some(input), limits, root)
+}
+
+fn encode_documents<'a>(
+    documents: &[Document],
+    matching_input: Option<&'a [u8]>,
+    limits: &Limits,
+    root: Root,
+) -> Result<Cow<'a, [u8]>, Error> {
     limits.validate()?;
     for document in documents {
         validate_version(
@@ -880,31 +901,23 @@ pub fn encode(documents: &[Document], limits: &Limits, root: Root) -> Result<Vec
         )?;
     }
     limits.check_document_count(documents.len())?;
-    let output = serialize_envelopes(documents, limits, root)?;
-    // Caller-built Documents can contain raw JSON that the decoder never checked.
-    check_strings_and_depth(
-        std::str::from_utf8(&output).map_err(|_| Error::InvalidDocument)?,
-        limits.maximum_depth,
-    )?;
-    Ok(output)
-}
-
-// Decoded payloads already passed Unicode and depth checks. Envelope
-// serialization leaves payloads unchanged, and default metadata is no deeper
-// than the required format object. The normalized output still has its own byte budget.
-fn serialize_envelopes(
-    documents: &[impl Serialize],
-    limits: &Limits,
-    root: Root,
-) -> Result<Vec<u8>, Error> {
-    let mut output = BoundedOutput::new(limits.maximum_byte_count);
+    let mut output = BoundedOutput {
+        matching_input,
+        ..BoundedOutput::new(limits.maximum_byte_count)
+    };
     match root {
         Root::Document if documents.len() == 1 => serde_json::to_writer(&mut output, &documents[0]),
         Root::Document => return Err(Error::InvalidDocument),
         Root::Collection => serde_json::to_writer(&mut output, documents),
     }
     .map_err(|_| Error::InvalidDocument)?;
-    output.finish().map(Cow::into_owned)
+    let output = output.finish()?;
+    // Caller-built Documents can contain raw JSON that the decoder never checked.
+    check_strings_and_depth(
+        std::str::from_utf8(&output).map_err(|_| Error::InvalidDocument)?,
+        limits.maximum_depth,
+    )?;
+    Ok(output)
 }
 
 #[cfg(test)]

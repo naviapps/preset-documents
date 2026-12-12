@@ -9,6 +9,35 @@ fn format() -> Format {
 }
 const DOCUMENT: &[u8] = br#"{"formatVersion":{"identifier":"com.example.presets","version":1},"metadata":{"title":"Example","createdAt":"2026-10-30T12:34:56.1234567+09:00"},"payload":{"integer":9007199254740993,"decimal":1.234567890123456789,"escaped":"[\\\"{"}}"#;
 
+#[test]
+fn reviewed_documents_reuse_only_exact_output() {
+    use std::borrow::Cow;
+
+    let limits = Limits::default();
+    let input = [b"[".as_slice(), DOCUMENT, b"]"].concat();
+    let mut documents = decode(&input, Some(&format()), &limits, Root::Collection).unwrap();
+    let normalized = encode(&documents, &limits, Root::Collection).unwrap();
+    let reused = encode_reusing_input(&documents, &normalized, &limits, Root::Collection).unwrap();
+    assert!(matches!(reused, Cow::Borrowed(bytes) if std::ptr::eq(bytes, normalized.as_slice())));
+
+    documents[0].format_version.version = 2;
+    let expected = encode(&documents, &limits, Root::Collection).unwrap();
+    let changed = encode_reusing_input(&documents, &normalized, &limits, Root::Collection).unwrap();
+    assert!(matches!(changed, Cow::Owned(bytes) if bytes == expected));
+
+    let capped = Limits {
+        maximum_byte_count: expected.len() - 1,
+        ..limits
+    };
+    assert_eq!(
+        encode_reusing_input(&documents, &expected, &capped, Root::Collection),
+        Err(Error::OutputTooLarge {
+            byte_count: expected.len(),
+            maximum_byte_count: expected.len() - 1,
+        })
+    );
+}
+
 fn codec_outputs(
     input: &[u8],
     format: &Format,
