@@ -41,7 +41,6 @@ commands = [
   [
     "sdk-tooling",
     "windows",
-    "--driver-prepares-headers",
     "distribution/verify_windows.py",
     "--export-native",
   ],

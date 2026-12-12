@@ -144,7 +144,12 @@ class WindowsOutputTests(unittest.TestCase):
                     package.write_bytes(b"package")
                     package.with_suffix(".nupkg.json").write_text(
                         json.dumps(
-                            {"sha256": package_hash, "nativeReceipts": {rid: receipt_digest}}
+                            {
+                                "package": package.name,
+                                "runtimes": list(runtimes),
+                                "sha256": package_hash,
+                                "nativeReceipts": {rid: receipt_digest},
+                            }
                         )
                     )
                     return package
@@ -153,10 +158,9 @@ class WindowsOutputTests(unittest.TestCase):
                 stage_accepted = artifact_tooling.stage_native
 
                 def stage_native(source, destination, *, expected_sha256):
-                    staged = stage_accepted(source, destination, expected_sha256=expected_sha256)
                     if error == "digest" and source == library:
-                        staged.write_bytes(b"unverified library")
-                    return staged
+                        source.write_bytes(b"unverified library")
+                    return stage_accepted(source, destination, expected_sha256=expected_sha256)
 
                 tools = {
                     "windows": shared,
@@ -201,7 +205,7 @@ class WindowsOutputTests(unittest.TestCase):
                     if error:
                         messages = {
                             "receipt": "library differs from the selected host build",
-                            "digest": "Staged DLL or import library differs from its verified receipt",
+                            "digest": "Native staging changed the accepted artifact bytes",
                             "C machine": "wrong C fixture machine",
                             "support": "acceptance support files changed",
                         }

@@ -10,7 +10,7 @@ from sdk_tooling import windows_delivery as delivery
 from sdk_tooling.adapters import load, support_inputs
 from sdk_tooling.c_headers import prepare_generated
 from sdk_tooling.native_plan import ffi_product
-from sdk_tooling.nuget import pack_declared
+from sdk_tooling.nuget import pack_declared, package_snapshot
 from sdk_tooling.windows_delivery import RID, TARGET, X64Acceptance
 from sdk_tooling.workspaces import temporary_workspace
 
@@ -65,13 +65,9 @@ def main(argv=None):
         package = pack_declared(
             ROOT, (RID,), environment=dict(env, DOTNET_BIN=str(dotnet)), native=native
         )
-        package_receipt = package.with_suffix(".nupkg.json")
-        receipt_bytes = package_receipt.read_bytes()
-        packaged = json.loads(receipt_bytes)
-        package_hash = artifact_tooling.file_sha256(package)
-        if packaged.get("sha256") != package_hash or packaged.get("nativeReceipts") != {
-            RID: native_digest
-        }:
+        accepted = package_snapshot(package, runtimes=(RID,))
+        package_hash, receipt_bytes = accepted
+        if json.loads(receipt_bytes).get("nativeReceipts") != {RID: native_digest}:
             raise ValueError("Windows package differs from the accepted x64 build")
         consume(
             package,
@@ -82,10 +78,7 @@ def main(argv=None):
             env=env,
             exclude_paths=(ROOT / "target", built, candidate),
         )
-        if (
-            package_receipt.read_bytes() != receipt_bytes
-            or artifact_tooling.file_sha256(package) != package_hash
-        ):
+        if accepted != package_snapshot(package, runtimes=(RID,)):
             raise ValueError("Windows package changed during installed consumer acceptance")
         dll_hash = native_receipt["outputs"][dll.name]
         if artifact_tooling.file_sha256(dll) != dll_hash:
