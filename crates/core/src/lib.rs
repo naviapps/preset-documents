@@ -615,9 +615,31 @@ pub fn encode_document_envelopes(
     limits: &Limits,
     root: Root,
 ) -> Result<Vec<u8>, Error> {
+    encode_envelopes(input, format, limits, root, false).map(Cow::into_owned)
+}
+
+/// Normalizes saved envelopes, borrowing the input when the result matches it byte for byte.
+pub fn normalize_document_envelopes_for_decode<'a>(
+    input: &'a [u8],
+    format: &Format,
+    limits: &Limits,
+    root: Root,
+) -> Result<Cow<'a, [u8]>, Error> {
+    encode_envelopes(input, Some(format), limits, root, true)
+}
+
+fn encode_envelopes<'a>(
+    input: &'a [u8],
+    format: Option<&Format>,
+    limits: &Limits,
+    root: Root,
+    reuse_input: bool,
+) -> Result<Cow<'a, [u8]>, Error> {
     validate_decode_options(format, limits)?;
     let text = input_text(input, limits)?;
-    write_envelopes(&text, format, limits, root, false)
+    let mut output = BoundedOutput::new(limits.maximum_byte_count);
+    output.matching_input = reuse_input.then_some(input);
+    write_envelopes(&text, format, limits, root, false, output)
 }
 
 /// Writes a host serializer's completed UTF-8 JSON using shared compact string
@@ -631,25 +653,24 @@ pub fn encode_typed_documents(
 ) -> Result<Vec<u8>, Error> {
     validate_decode_options(format, limits)?;
     check_input_size(input.len(), MAXIMUM_BYTES)?;
-    match inspect_typed_input(input, limits) {
-        Ok(Some((text, compact))) => write_envelopes(text, format, limits, root, compact),
+    let (text, compact) = match inspect_typed_input(input, limits) {
+        Ok(Some((text, compact))) => (Cow::Borrowed(text), compact),
         // Malformed strings keep the raw path's byte and depth error ordering.
-        Ok(None) | Err(Error::InvalidDocument) => {
-            let text = input_text(input, limits)?;
-            write_envelopes(&text, format, limits, root, false)
-        }
-        Err(error) => Err(error),
-    }
+        Ok(None) | Err(Error::InvalidDocument) => (input_text(input, limits)?, false),
+        Err(error) => return Err(error),
+    };
+    let output = BoundedOutput::new(limits.maximum_byte_count);
+    write_envelopes(&text, format, limits, root, compact, output).map(Cow::into_owned)
 }
 
-fn write_envelopes(
+fn write_envelopes<'a>(
     text: &str,
     format: Option<&Format>,
     limits: &Limits,
     root: Root,
     compact_payload: bool,
-) -> Result<Vec<u8>, Error> {
-    let mut output = BoundedOutput::new(limits.maximum_byte_count);
+    mut output: BoundedOutput<'a>,
+) -> Result<Cow<'a, [u8]>, Error> {
     let mut serializer =
         serde_json::Serializer::with_formatter(&mut output, EnvelopeFormatter { compact_payload });
     match root {
@@ -765,48 +786,67 @@ fn write_compact_strings(
     Ok(Some((depth, cursor != 0)))
 }
 
-struct BoundedOutput {
+struct BoundedOutput<'a> {
     bytes: Vec<u8>,
+    matching_input: Option<&'a [u8]>,
     byte_count: usize,
     maximum: usize,
 }
 
-impl BoundedOutput {
+impl<'a> BoundedOutput<'a> {
     fn new(maximum: usize) -> Self {
         Self {
             bytes: Vec::new(),
+            matching_input: None,
             byte_count: 0,
             maximum,
         }
     }
 
-    fn finish(self) -> Result<Vec<u8>, Error> {
+    fn finish(self) -> Result<Cow<'a, [u8]>, Error> {
         if self.byte_count > self.maximum {
             return Err(Error::OutputTooLarge {
                 byte_count: self.byte_count,
                 maximum_byte_count: self.maximum,
             });
         }
-        Ok(self.bytes)
+        match self.matching_input {
+            Some(input) if self.byte_count == input.len() => Ok(Cow::Borrowed(input)),
+            Some(input) => Ok(Cow::Owned(input[..self.byte_count].to_vec())),
+            None => Ok(Cow::Owned(self.bytes)),
+        }
     }
 }
 
-impl io::Write for BoundedOutput {
+impl io::Write for BoundedOutput<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let start = self.byte_count;
         self.byte_count = self.byte_count.saturating_add(bytes.len());
         if self.byte_count > self.maximum {
             // Keep counting for the typed error without retaining rejected output.
             self.bytes = Vec::new();
-        } else {
-            if self.byte_count > self.bytes.capacity() {
-                let capacity = self
-                    .byte_count
-                    .max(self.bytes.capacity() * 2)
-                    .min(self.maximum);
-                self.bytes.reserve_exact(capacity - self.bytes.len());
-            }
-            self.bytes.extend_from_slice(bytes);
+            self.matching_input = None;
+            return Ok(bytes.len());
         }
+        if let Some(expected) = self
+            .matching_input
+            .and_then(|input| input.get(start..self.byte_count))
+            && (std::ptr::eq(expected, bytes) || expected == bytes)
+        {
+            // The serializer can pass the original payload slice through unchanged.
+            return Ok(bytes.len());
+        }
+        if self.byte_count > self.bytes.capacity() {
+            let capacity = self
+                .byte_count
+                .max(self.bytes.capacity() * 2)
+                .min(self.maximum);
+            self.bytes.reserve_exact(capacity - self.bytes.len());
+        }
+        if let Some(input) = self.matching_input.take() {
+            self.bytes.extend_from_slice(&input[..start]);
+        }
+        self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
@@ -851,7 +891,7 @@ fn serialize_envelopes(
         Root::Collection => serde_json::to_writer(&mut output, documents),
     }
     .map_err(|_| Error::InvalidDocument)?;
-    output.finish()
+    output.finish().map(Cow::into_owned)
 }
 
 #[cfg(test)]
@@ -861,11 +901,7 @@ mod tests {
 
     #[test]
     fn output_budget_releases_buffer_and_counts_remaining_writes() {
-        let mut output = BoundedOutput {
-            bytes: Vec::new(),
-            byte_count: 0,
-            maximum: 9,
-        };
+        let mut output = BoundedOutput::new(9);
         output.write_all(b"12345678").unwrap();
         output.write_all(b"9").unwrap();
         assert_eq!(output.bytes, b"123456789");

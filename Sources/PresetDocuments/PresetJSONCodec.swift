@@ -151,13 +151,14 @@ public enum PresetJSONCodec {
   private static func decodeValue<Value: Decodable>(
     from data: Data, matching format: PresetFormat, root: String, limits: PresetDocumentLimits
   ) throws -> Value {
-    let bytes = try normalizeEnvelopes(from: data, matching: format, root: root, limits: limits)
+    let bytes = try PresetDocumentsNative.process(
+      15, data: data, options: .init(format: format, limits: limits, root: root))
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .custom { decoder in
       let text = try decoder.singleValueContainer().decode(String.self)
       return try PresetMetadata.foundationDate(from: text)
     }
-    do { return try decoder.decode(Value.self, from: bytes) } catch {
+    do { return try decoder.decode(Value.self, from: bytes.isEmpty ? data : bytes) } catch {
       throw PresetDocumentError.invalidDocument
     }
   }

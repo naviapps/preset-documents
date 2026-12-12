@@ -5,12 +5,12 @@ use preset_documents_file_io::{
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 const MAXIMUM_OPTIONS_BYTES: usize = 16 * 1024;
 
 /// Native ABI version returned by `preset_documents_abi_version`.
-pub const PRESET_DOCUMENTS_ABI_VERSION: u32 = 3u32;
+pub const PRESET_DOCUMENTS_ABI_VERSION: u32 = 4u32;
 
 /// Owns the result bytes and their status. Release with `preset_documents_buffer_free`.
 pub struct Buffer {
@@ -105,28 +105,34 @@ fn process<'a>(
     borrow_data: impl FnOnce() -> &'a [u8],
 ) -> Result<Vec<u8>, Error> {
     match operation {
-        2 | 3 | 11 => {
-            let options: Options =
-                serde_json::from_slice(options).map_err(|_| Error::InvalidConfiguration)?;
-            let format = options.format.as_ref();
-            if operation == 2 && format.is_none() {
-                return Err(Error::InvalidConfiguration);
-            }
-            let data = borrow_data();
-            if operation == 11 {
-                preset_documents::encode_typed_documents(
-                    data,
+        2 | 3 | 11 | 15 => {
+            let Options {
+                format,
+                limits,
+                root,
+            } = serde_json::from_slice(options).map_err(|_| Error::InvalidConfiguration)?;
+            match (operation, format.as_ref()) {
+                (2 | 15, None) => Err(Error::InvalidConfiguration),
+                (15, Some(format)) => {
+                    match preset_documents::normalize_document_envelopes_for_decode(
+                        borrow_data(),
+                        format,
+                        &limits,
+                        root,
+                    )? {
+                        Cow::Borrowed(_) => Ok(Vec::new()),
+                        Cow::Owned(bytes) => Ok(bytes),
+                    }
+                }
+                (11, format) => {
+                    preset_documents::encode_typed_documents(borrow_data(), format, &limits, root)
+                }
+                (_, format) => preset_documents::encode_document_envelopes(
+                    borrow_data(),
                     format,
-                    &options.limits,
-                    options.root,
-                )
-            } else {
-                preset_documents::encode_document_envelopes(
-                    data,
-                    format,
-                    &options.limits,
-                    options.root,
-                )
+                    &limits,
+                    root,
+                ),
             }
         }
         5..=7 => {
@@ -228,6 +234,10 @@ fn process<'a>(
 /// count limits before decoding the first excess element. `tooManyDocuments.documentCount`
 /// reports the limit plus one. Whole-input byte, Unicode/string and depth checks
 /// run first. Excess elements are left unvalidated once the count limit is reached.
+///
+/// Operation 15 takes the same options and applies the same validation as operation 2.
+/// An empty successful result means the normalized JSON matches the entire input
+/// byte for byte. A caller reusing its input must keep it unchanged through decoding.
 ///
 /// Operation 13 preflights host serialization. Pass `{limits,documentCount?}`
 /// as UTF-8 data and no options. The optional count checks the full typed

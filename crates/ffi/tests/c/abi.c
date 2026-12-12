@@ -195,12 +195,24 @@ static void document_codec_routes(void) {
     char result[256];
     text_result(2, input, options, 0, result, sizeof result);
     assert(strcmp(result, normalized) == 0);
+    text_result(15, input, options, 0, result, sizeof result);
+    assert(strcmp(result, normalized) == 0);
+    text_result(15, normalized, options, 0, result, sizeof result);
+    assert(strcmp(result, "") == 0);
+    char trailing[256];
+    int length = snprintf(trailing, sizeof trailing, "%s ", normalized);
+    assert(length > 0 && (size_t)length < sizeof trailing);
+    text_result(15, trailing, options, 0, result, sizeof result);
+    assert(strcmp(result, normalized) == 0);
+
     text_result(3, input, options, 0, result, sizeof result);
     assert(strcmp(result, normalized) == 0);
     const char *options_without_format =
         "{\"limits\":{\"maximumByteCount\":4096,\"maximumDocumentCount\":1,\"maximumDepth\":128},"
         "\"root\":\"collection\"}";
     text_result(2, input, options_without_format, 1, result, sizeof result);
+    assert(strcmp(result, "{\"code\":\"invalidConfiguration\"}") == 0);
+    text_result(15, normalized, options_without_format, 1, result, sizeof result);
     assert(strcmp(result, "{\"code\":\"invalidConfiguration\"}") == 0);
     text_result(3, input, options_without_format, 0, result, sizeof result);
     assert(strcmp(result, normalized) == 0);

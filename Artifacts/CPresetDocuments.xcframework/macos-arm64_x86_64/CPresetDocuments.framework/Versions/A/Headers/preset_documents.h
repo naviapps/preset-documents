@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 // Native ABI version returned by `preset_documents_abi_version`.
-#define PRESET_DOCUMENTS_ABI_VERSION 3u
+#define PRESET_DOCUMENTS_ABI_VERSION 4u
 
 // Owns the result bytes and their status. Release with `preset_documents_buffer_free`.
 typedef struct PresetDocumentsBuffer PresetDocumentsBuffer;
@@ -47,6 +47,10 @@ uint32_t preset_documents_abi_version(void);
 // count limits before decoding the first excess element. `tooManyDocuments.documentCount`
 // reports the limit plus one. Whole-input byte, Unicode/string and depth checks
 // run first. Excess elements are left unvalidated once the count limit is reached.
+//
+// Operation 15 takes the same options and applies the same validation as operation 2.
+// An empty successful result means the normalized JSON matches the entire input
+// byte for byte. A caller reusing its input must keep it unchanged through decoding.
 //
 // Operation 13 preflights host serialization. Pass `{limits,documentCount?}`
 // as UTF-8 data and no options. The optional count checks the full typed

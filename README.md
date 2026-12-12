@@ -293,7 +293,9 @@ Swift result `Data` owns its bytes independently of later native calls or file c
 Its storage releases a transferred native buffer when it no longer needs the bytes;
 empty results release their native buffer immediately.
 
-Use the native artifact from the same revision as the bindings. In ABI 3, use
+Use the native artifact from the same revision as the bindings. ABI 4 adds
+operation 15 for typed Swift decoding. It preserves operation 2 validation and
+returns empty success bytes when Swift can reuse its byte-identical input. Use
 operation 12 to validate formats and operation 13 to validate limits and the
 optional typed document count before host serialization. Use operation 8 to
 capture a replacement revision and pass those bytes to
