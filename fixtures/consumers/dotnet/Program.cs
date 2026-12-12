@@ -31,11 +31,8 @@ try
     if (!saved.SequenceEqual(data))
         throw new InvalidDataException("The installed file adapter changed the bytes.");
 
-    var atomicDestination = Path.Combine(directory.FullName, "atomic.preset");
-    await PresetDocumentFiles.WriteAtomicallyAsync(data, atomicDestination);
-    if (!(await PresetDocumentFiles.ReadAsync(atomicDestination)).SequenceEqual(data)
-        || directory.GetFileSystemInfos().Length != 2)
-        throw new InvalidDataException("Atomic creation changed the encoded bytes or left staged files.");
+    if (directory.GetFileSystemInfos().Length != 1)
+        throw new InvalidDataException("The file adapter left staged files.");
 
     Console.WriteLine("Typed JSON and file creation passed in the clean NuGet consumer.");
 }

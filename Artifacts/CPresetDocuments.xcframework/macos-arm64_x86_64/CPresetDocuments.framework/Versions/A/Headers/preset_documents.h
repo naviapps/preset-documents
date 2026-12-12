@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 // Native ABI version returned by `preset_documents_abi_version`.
-#define PRESET_DOCUMENTS_ABI_VERSION 4u
+#define PRESET_DOCUMENTS_ABI_VERSION 5u
 
 // Owns the result bytes and their status. Release with `preset_documents_buffer_free`.
 typedef struct PresetDocumentsBuffer PresetDocumentsBuffer;
@@ -68,16 +68,14 @@ uint32_t preset_documents_abi_version(void);
 // and the flag records discarded nonzero digits. Invalid timestamp text reports
 // `invalidDocument`. Use a matching native library. The input text is unchanged.
 //
-// Optional file operations 5, 6 and 7 take `{path,maximumByteCount}` options.
+// Optional file operations 5 and 7 take `{path,maximumByteCount}` options.
 // Use an absolute UTF-8 path and a byte limit from 1 through 64 MiB. Operation 5
 // reads bounded bytes with empty data. It follows symlinks to regular files,
 // rejects Unix FIFOs without waiting for a writer and enforces the stream budget
-// as the file grows. Operation 6 atomically writes with replacement and creates an
-// initially absent destination exclusively. A concurrent creator reports `fileAccess`
-// with kind `DestinationChanged`. Operation 7 creates without replacement and
-// reports `destinationAlreadyExists` on collision. Both report `atomicNewUnsupported`
-// when the platform or volume lacks exclusive creation for a new file. A successful
-// write is committed. Parent directories are never created.
+// as the file grows. Operation 7 publishes a new file without replacement and
+// reports `destinationAlreadyExists` on collision or `atomicNewUnsupported`
+// when the platform or volume lacks exclusive creation. Parent directories are
+// never created. Operation 6 has been removed.
 //
 // Operation 10 checks the write budget without file I/O. Pass empty data and
 // `{byteCount,maximumByteCount}` options. It returns empty bytes on success and

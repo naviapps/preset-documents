@@ -130,11 +130,12 @@ using (var fixture = new TestDirectory("preset-io-"))
         Require(error.Details.GetProperty("byteCount").GetInt32() == 3);
         Require(error.Details.GetProperty("maximumByteCount").GetInt32() == 2);
     }
-    await PresetDocumentFiles.WriteAtomicallyAsync(Encoding.UTF8.GetBytes("new"), path);
+    var cancelledPath = Path.Combine(ioRoot, "cancelled.preset");
     using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
-    try { await PresetDocumentFiles.WriteAtomicallyAsync(Encoding.UTF8.GetBytes("cancelled"), path, cancellationToken: cancelled.Token); throw new System.Diagnostics.UnreachableException("Cancellation ignored."); }
+    try { await PresetDocumentFiles.WriteNewAsync(Encoding.UTF8.GetBytes("cancelled"), cancelledPath, cancellationToken: cancelled.Token); throw new System.Diagnostics.UnreachableException("Cancellation ignored."); }
     catch (OperationCanceledException) { }
-    Require(File.ReadAllText(path) == "new");
+    Require(!File.Exists(cancelledPath));
+    Require(File.ReadAllText(path) == "old");
 }
 Console.WriteLine("File I/O round-trip, native error translation and pre-dispatch cancellation passed.");
 await FileWriteAdmissionTests.RunAsync();

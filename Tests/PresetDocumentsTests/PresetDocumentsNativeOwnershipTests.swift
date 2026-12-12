@@ -59,9 +59,9 @@ final class PresetDocumentsNativeOwnershipTests: XCTestCase {
     let root = try makeTemporaryDirectory()
     let file = root.appendingPathComponent("public.preset")
     let payload = Data(repeating: 0x5a, count: 1024 * 1024)
-    try await PresetDocumentFiles.writeAtomically(payload, to: file)
+    try await PresetDocumentFiles.writeNew(payload, to: file)
     let reply = try await PresetDocumentFiles.read(from: file)
-    try await PresetDocumentFiles.writeAtomically(Data("replacement".utf8), to: file)
+    try Data("replacement".utf8).write(to: file, options: .atomic)
     try FileManager.default.removeItem(at: root)
 
     let checks = await Task.detached {
@@ -99,8 +99,9 @@ final class PresetDocumentsNativeOwnershipTests: XCTestCase {
     let root = try makeTemporaryDirectory()
     let file = root.appendingPathComponent("empty.preset")
     try Data().write(to: file)
-    let options = try JSONEncoder().encode(NativeFileOptions(path: file.path))
-    for operation in [UInt32(5), 6] {
+    let created = root.appendingPathComponent("created.preset")
+    for (operation, path) in [(UInt32(5), file.path), (7, created.path)] {
+      let options = try JSONEncoder().encode(NativeFileOptions(path: path))
       let owner = try nativeReply(operation, configuration: options)
       var count = 1
       var status: UInt32 = 99
@@ -110,6 +111,7 @@ final class PresetDocumentsNativeOwnershipTests: XCTestCase {
       XCTAssertEqual(try PresetDocumentsNative.consume(owner), Data())
     }
     XCTAssertEqual(try Data(contentsOf: file), Data())
+    XCTAssertEqual(try Data(contentsOf: created), Data())
     let portable = Data(
       #"{"identifier":"com.example.after-error","minimumSupportedVersion":1,"currentVersion":1}"#
         .utf8)

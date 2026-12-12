@@ -1,13 +1,7 @@
 //! The macOS Finder tag attribute is copied as opaque metadata before publication.
-use super::{destination_changed, io};
+use super::io;
 use preset_documents::Error;
-use std::{
-    ffi::{CStr, CString},
-    fs::File,
-    mem::size_of_val,
-    os::{fd::AsRawFd, unix::ffi::OsStrExt},
-    path::Path,
-};
+use std::{ffi::CStr, fs::File, mem::size_of_val, os::fd::AsRawFd};
 
 const FINDER_TAGS: &CStr = c"com.apple.metadata:_kMDItemUserTags";
 const MAXIMUM_TAG_BYTES: usize = 1024 * 1024;
@@ -35,49 +29,12 @@ fn supports_native_xattrs(staging: &File) -> bool {
         && buffer[1 + index] & buffer[5 + index] & libc::VOL_CAP_INT_EXTENDED_ATTR != 0
 }
 
-pub(super) enum Source<'a> {
-    Path(&'a Path),
-    OpenFile(&'a File),
-}
-
-pub(super) fn copy_to_staging(source: Source<'_>, staging: &File) -> Result<(), Error> {
+pub(super) fn copy_to_staging(original: &File, staging: &File) -> Result<(), Error> {
     // Leave volumes without reported native support on the existing write path.
     if !supports_native_xattrs(staging) {
         return Ok(());
     }
-    let tags = match source {
-        Source::Path(path) => {
-            let path = CString::new(path.as_os_str().as_bytes()).map_err(|error| {
-                io(std::io::Error::new(std::io::ErrorKind::InvalidInput, error))
-            })?;
-            read_tags(|buffer, length| {
-                // SAFETY: Both strings and the output buffer supplied by read_tags are valid.
-                unsafe {
-                    libc::getxattr(
-                        path.as_ptr(),
-                        FINDER_TAGS.as_ptr(),
-                        buffer,
-                        length,
-                        0,
-                        libc::XATTR_NOFOLLOW,
-                    )
-                }
-            })
-        }
-        Source::OpenFile(original) => read_tags(|buffer, length| {
-            // SAFETY: The original descriptor, attribute name and read_tags buffer are valid.
-            unsafe {
-                libc::fgetxattr(
-                    original.as_raw_fd(),
-                    FINDER_TAGS.as_ptr(),
-                    buffer,
-                    length,
-                    0,
-                    0,
-                )
-            }
-        }),
-    }?;
+    let tags = read_tags(original)?;
     write_tags(staging, tags)
 }
 
@@ -103,9 +60,21 @@ fn write_tags(staging: &File, tags: Option<Vec<u8>>) -> Result<(), Error> {
     }
 }
 
-fn read_tags(
-    read_attribute: impl Fn(*mut libc::c_void, usize) -> isize,
-) -> Result<Option<Vec<u8>>, Error> {
+fn read_tags(original: &File) -> Result<Option<Vec<u8>>, Error> {
+    let read_attribute = |buffer, length| {
+        // SAFETY: The original descriptor and attribute name are valid. The
+        // caller supplies null with zero length, or a writable slice of length.
+        unsafe {
+            libc::fgetxattr(
+                original.as_raw_fd(),
+                FINDER_TAGS.as_ptr(),
+                buffer,
+                length,
+                0,
+                0,
+            )
+        }
+    };
     let length = read_attribute(std::ptr::null_mut(), 0);
     if length < 0 {
         let error = std::io::Error::last_os_error();
@@ -138,4 +107,10 @@ fn read_tags(
     }
     bytes.truncate(read as usize);
     Ok(Some(bytes))
+}
+
+fn destination_changed() -> Error {
+    Error::FileAccess {
+        kind: "DestinationChanged".into(),
+    }
 }

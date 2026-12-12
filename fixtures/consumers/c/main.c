@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
     assert(!ferror(file) && feof(file));
     assert(fclose(file) == 0);
     file_options[count] = '\0';
-    Result created = call(6, encoded.bytes, file_options);
+    Result created = call(7, encoded.bytes, file_options);
     assert(created.status == 0 && created.length == 0);
     Result collision = call(7, "must not replace", file_options);
     assert(collision.status == 1);

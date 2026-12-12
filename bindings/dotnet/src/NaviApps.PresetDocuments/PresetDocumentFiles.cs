@@ -65,14 +65,14 @@ public static class PresetDocumentFiles
         return await ObserveAsync(() => Native.Call(5, [], options, PresetWireJson.Default.FileOptions), cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Publishes a complete file at the destination, replacing an existing regular file.</summary>
-    /// <remarks>An initially absent destination is created exclusively. A dispatched write reports its actual result after cancellation.</remarks>
-    public static Task WriteAtomicallyAsync(byte[] data, string path, int maximumByteCount = 64 * 1024 * 1024, CancellationToken cancellationToken = default)
-        => WriteAsync(6, data, path, maximumByteCount, cancellationToken);
-
     /// <summary>Atomically publishes a new file without replacing any existing destination.</summary>
+    /// <remarks>A dispatched write reports its actual result after cancellation.</remarks>
     public static Task WriteNewAsync(byte[] data, string path, int maximumByteCount = 64 * 1024 * 1024, CancellationToken cancellationToken = default)
-        => WriteAsync(7, data, path, maximumByteCount, cancellationToken);
+    {
+        var options = new FileOptions(Absolute(path), maximumByteCount);
+        return DispatchWrite(data, maximumByteCount,
+            owned => Native.Call(7, owned, options, PresetWireJson.Default.FileOptions), cancellationToken);
+    }
 
     /// <summary>Captures an existing regular file on macOS APFS before the host asks for approval.</summary>
     /// <remarks>Other platforms and volumes report <see cref="PresetDocumentErrorCode.ApprovedReplacementUnsupported"/>.</remarks>
@@ -135,13 +135,6 @@ public static class PresetDocumentFiles
             return result;
         }
         catch { cancellationToken.ThrowIfCancellationRequested(); throw; }
-    }
-
-    private static Task<byte[]> WriteAsync(uint operation, byte[] data, string path, int maximumByteCount, CancellationToken cancellationToken)
-    {
-        var options = new FileOptions(Absolute(path), maximumByteCount);
-        return DispatchWrite(data, maximumByteCount,
-            owned => Native.Call(operation, owned, options, PresetWireJson.Default.FileOptions), cancellationToken);
     }
 
     private static Task<T> DispatchWrite<T>(byte[] data, int maximumByteCount, Func<byte[], T> write, CancellationToken cancellationToken)

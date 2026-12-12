@@ -19,7 +19,6 @@ internal static class FileWriteAdmissionTests
         var requests = new List<(string Operation, Func<int, CancellationToken, Task> Start)>
         {
             ("create-only", (maximum, ct) => PresetDocumentFiles.WriteNewAsync(payload, missing, maximum, ct)),
-            ("atomic replace", (maximum, ct) => PresetDocumentFiles.WriteAtomicallyAsync(payload, existing, maximum, ct)),
         };
         try
         {

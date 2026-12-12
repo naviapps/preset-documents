@@ -89,11 +89,10 @@ with the bounded collection reader.
 ## Optional file I/O
 
 Select the `PresetDocumentsFileIO` Swift product and import it to use
-`PresetDocumentFiles.read(from:maximumByteCount:)`,
-`writeNew(_:to:maximumByteCount:)` and `writeAtomically(_:to:maximumByteCount:)`.
-Rust callers use `read`, `write_new` and `write_atomically` in the independent
-`preset-documents-file-io` crate. .NET exposes `ReadAsync`, `WriteNewAsync` and
-`WriteAtomicallyAsync` on `PresetDocumentFiles`.
+`PresetDocumentFiles.read(from:maximumByteCount:)` and
+`writeNew(_:to:maximumByteCount:)`. Rust callers use `read` and `write_new` in the
+independent `preset-documents-file-io` crate. .NET exposes `ReadAsync` and
+`WriteNewAsync` on `PresetDocumentFiles`.
 
 The Swift products separate codec and file I/O APIs. Both use the same native
 framework, whose FFI depends on both Rust crates; selecting only `PresetDocuments`
@@ -117,22 +116,6 @@ including a directory or symbolic link.
 An occupied name reports `destinationAlreadyExists`. If the platform or volume
 does not support atomic creation without replacement, it reports
 `atomicNewUnsupported`; this includes exFAT on the verified macOS build.
-The same restriction applies when `writeAtomically` creates an initially absent
-file. An overwrite of an existing regular file uses the ordinary replacement operation.
-There is no fallback that overwrites or exposes partial content.
-`writeAtomically` intentionally replaces an existing regular file or creates
-an absent one. It rejects an observed final symbolic link; select its target
-explicitly to replace that file. On macOS, overwrites preserve the existing file's readable
-Finder tag attribute (up to 1 MiB) on volumes reporting native extended
-attributes. Other attributes are not copied. Missing or unreadable tags due to
-permissions or lack of attribute support do not prevent an overwrite. A tag
-transfer failure aborts before replacement. For an existing file, all platforms
-recheck its existence, size and available timestamps before publication. Unix
-also checks file identity and status-change time. The recheck and rename are
-separate operations. For an initially absent destination, `writeAtomically`
-uses exclusive creation. A competing creator or a detected revision change reports
-`fileAccess` and kind `DestinationChanged`, preserving the current file and
-removing the temporary file.
 Parent directories are never created. Success reports a
 committed file, not guaranteed power-loss durability. A cancellation before
 dispatch prevents work; a late read result is discarded, while a committed write
@@ -151,6 +134,12 @@ checks again before and after staging, and exchanges entries without creating
 a missing destination. A detected change reports `destinationChanged`; other
 platforms and volumes report `approvedReplacementUnsupported`. An application
 can offer a new confirmation or save a separate copy.
+
+The replacement preserves the approved file's readable Finder tag attribute
+(up to 1 MiB) on volumes reporting native extended attributes. Other attributes
+stay with the displaced file. Missing or unreadable tags due to permissions or
+lack of attribute support permit the replacement. A tag transfer failure aborts
+before the exchange.
 
 An exchange is not an atomic comparison of revisions. An uncoordinated change
 can happen after the last check. Every committed exchange leaves the displaced
@@ -293,8 +282,10 @@ Swift result `Data` owns its bytes independently of later native calls or file c
 Its storage releases a transferred native buffer when it no longer needs the bytes;
 empty results release their native buffer immediately.
 
-Use the native artifact from the same revision as the bindings. ABI 4 adds
-operation 15 for typed Swift and .NET decoding. It preserves operation 2
+Use the native artifact from the same revision as the bindings. ABI 5 removes
+operation 6. Use operation 7 to create a file or operation 8 and
+`preset_documents_replace_approved` for reviewed replacement on macOS APFS.
+Operation 15 serves typed Swift and .NET decoding. It preserves operation 2
 validation and returns empty success bytes when the binding can reuse its
 byte-identical input. Keep input buffers unchanged for the entire decode. Use
 operation 12 to validate formats and operation 13 to validate limits and the

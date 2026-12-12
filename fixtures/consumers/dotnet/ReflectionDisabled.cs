@@ -32,7 +32,7 @@ try
     await PresetDocumentFiles.WriteNewAsync(normalized, path);
     try
     {
-        await PresetDocumentFiles.WriteAtomicallyAsync(document, path, maximumByteCount: document.Length - 1);
+        await PresetDocumentFiles.WriteNewAsync(document, path, maximumByteCount: document.Length - 1);
         throw new InvalidDataException("The file adapter accepted an oversized write.");
     }
     catch (PresetDocumentException error) when (error.Code == PresetDocumentErrorCode.OutputTooLarge) { }

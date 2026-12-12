@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class LocalFileURLTests: XCTestCase {
-  func testNonLocalAuthorityCannotReadReplaceOrApproveTheSameLocalFile() async throws {
+  func testNonLocalAuthorityCannotReadOrApproveTheSameLocalFile() async throws {
     let root = try makeTemporaryDirectory()
     let local = root.appendingPathComponent("reviewed.preset")
     let original = Data("reviewed".utf8)
@@ -14,9 +14,6 @@ final class LocalFileURLTests: XCTestCase {
 
     try await assertInvalidConfiguration {
       try await PresetDocumentFiles.read(from: remote)
-    }
-    try await assertInvalidConfiguration {
-      try await PresetDocumentFiles.writeAtomically(Data("unaccepted".utf8), to: remote)
     }
     try await assertInvalidConfiguration {
       try await PresetDocumentFiles.captureReplacement(at: remote)
@@ -28,7 +25,7 @@ final class LocalFileURLTests: XCTestCase {
     let root = try makeTemporaryDirectory()
     let local = root.appendingPathComponent("absent.preset")
     try await assertInvalidConfiguration {
-      try await PresetDocumentFiles.writeAtomically(
+      try await PresetDocumentFiles.writeNew(
         Data("unaccepted".utf8), to: withHost("storage.example.invalid", local))
     }
     XCTAssertFalse(FileManager.default.fileExists(atPath: local.path))
@@ -40,27 +37,25 @@ final class LocalFileURLTests: XCTestCase {
       let local = root.appendingPathComponent(UUID().uuidString + ".preset")
       let selected = try withHost(host, local)
       let bytes = Data("accepted".utf8)
-      try await PresetDocumentFiles.writeAtomically(bytes, to: selected)
+      try await PresetDocumentFiles.writeNew(bytes, to: selected)
       let read = try await PresetDocumentFiles.read(from: selected)
       XCTAssertEqual(read, bytes)
       XCTAssertEqual(try Data(contentsOf: local), bytes)
     }
   }
 
-  func testUnsupportedLocalhostAuthorityCannotReplaceTheSameLocalFile() async throws {
+  func testUnsupportedLocalhostAuthorityCannotCreateTheSameLocalFile() async throws {
     let root = try makeTemporaryDirectory()
-    let local = root.appendingPathComponent("reviewed.preset")
-    let original = Data("reviewed".utf8)
-    try original.write(to: local)
+    let local = root.appendingPathComponent("absent.preset")
     for userInfo in [false, true] {
       var components = try XCTUnwrap(URLComponents(url: local, resolvingAgainstBaseURL: false))
       components.host = "localhost"
       if userInfo { components.user = "fixture-user" } else { components.port = 12345 }
       try await assertInvalidConfiguration {
-        try await PresetDocumentFiles.writeAtomically(
+        try await PresetDocumentFiles.writeNew(
           Data("unaccepted".utf8), to: XCTUnwrap(components.url))
       }
-      XCTAssertEqual(try Data(contentsOf: local), original)
+      XCTAssertFalse(FileManager.default.fileExists(atPath: local.path))
     }
   }
 
@@ -78,7 +73,7 @@ final class LocalFileURLTests: XCTestCase {
       try expected.write(to: file)
       let selected = try XCTUnwrap(URL(string: root.absoluteString + spelling))
       try await assertInvalidConfiguration {
-        try await PresetDocumentFiles.writeAtomically(Data("unaccepted".utf8), to: selected)
+        try await PresetDocumentFiles.writeNew(Data("unaccepted".utf8), to: selected)
       }
       try await assertInvalidConfiguration {
         try await PresetDocumentFiles.captureReplacement(at: selected)

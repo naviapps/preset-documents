@@ -92,15 +92,6 @@ public enum PresetDocumentFiles {
       try PresetDocumentsNative.process(5, data: Data(), configuration: options)
     }
   }
-  /// Cancellation before dispatch prevents writing. Once replacement begins,
-  /// report its committed result even if cancellation arrives during the operation.
-  /// An initially absent file is created exclusively and requires volume support.
-  /// macOS overwrites preserve readable Finder tags on native xattr volumes.
-  public static func writeAtomically(
-    _ data: Data, to url: URL, maximumByteCount: Int = 64 * 1024 * 1024
-  ) async throws {
-    try await write(data, to: url, maximumByteCount: maximumByteCount, operation: 6)
-  }
 
   /// Publishes a complete new file without replacing an existing file, directory or link.
   /// Throws `destinationAlreadyExists` for an occupied destination, or
@@ -109,7 +100,10 @@ public enum PresetDocumentFiles {
   public static func writeNew(
     _ data: Data, to url: URL, maximumByteCount: Int = 64 * 1024 * 1024
   ) async throws {
-    try await write(data, to: url, maximumByteCount: maximumByteCount, operation: 7)
+    let options = try configuration(url, maximumByteCount: maximumByteCount)
+    try await dispatch {
+      _ = try PresetDocumentsNative.process(7, data: data, configuration: options)
+    }
   }
 
   /// Captures the revision of an existing regular file on macOS APFS before asking for approval.
@@ -152,15 +146,6 @@ public enum PresetDocumentFiles {
       return .committed(recoveryDirectory: directory, displacedIdentity: displacedIdentity)
     case .commitUncertain:
       return .commitUncertain(recoveryDirectory: directory)
-    }
-  }
-
-  private static func write(
-    _ data: Data, to url: URL, maximumByteCount: Int, operation: UInt32
-  ) async throws {
-    let options = try configuration(url, maximumByteCount: maximumByteCount)
-    try await dispatch {
-      _ = try PresetDocumentsNative.process(operation, data: data, configuration: options)
     }
   }
 

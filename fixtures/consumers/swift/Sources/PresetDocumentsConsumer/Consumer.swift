@@ -78,13 +78,9 @@ struct PresetDocumentsConsumer {
     let afterCollision = try await PresetDocumentFiles.read(from: destination)
     try require(afterCollision == encoded, "A rejected write changed the original document")
 
-    let atomicDestination = directory.appendingPathComponent("atomic.preset")
-    try await PresetDocumentFiles.writeAtomically(encoded, to: atomicDestination)
-    let atomicSaved = try await PresetDocumentFiles.read(from: atomicDestination)
-    try require(atomicSaved == encoded, "Atomic creation changed the encoded bytes")
-    let entries = try manager.contentsOfDirectory(atPath: directory.path).sorted()
+    let entries = try manager.contentsOfDirectory(atPath: directory.path)
     try require(
-      entries == [atomicDestination.lastPathComponent, destination.lastPathComponent].sorted(),
+      entries == [destination.lastPathComponent],
       "The file adapter left staged files")
 
     let approval: PresetReplacementRevision

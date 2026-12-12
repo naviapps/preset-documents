@@ -301,20 +301,22 @@ fn file_replies_keep_their_bytes_across_rejected_and_committed_writes() {
         )
     );
 
-    for operation in [6, 7] {
-        for destination in [&file, &missing] {
-            assert_eq!(
-                Reply::call(operation, b"new", &options(destination, 0)).view(),
-                (1, INVALID)
-            );
-            assert_eq!(
-                Reply::call(operation, b"new", &options(destination, 2)).view(),
-                (
-                    1,
-                    br#"{"code":"outputTooLarge","byteCount":3,"maximumByteCount":2}"#.as_slice()
-                )
-            );
-        }
+    for destination in [&file, &missing] {
+        assert_eq!(
+            Reply::call(7, b"new", &options(destination, 0)).view(),
+            (1, INVALID)
+        );
+        assert_eq!(
+            Reply::call(7, b"new", &options(destination, 2)).view(),
+            (
+                1,
+                br#"{"code":"outputTooLarge","byteCount":3,"maximumByteCount":2}"#.as_slice()
+            )
+        );
+        assert_eq!(
+            Reply::call(6, b"new", &options(destination, 3)).view(),
+            (1, INVALID)
+        );
     }
     assert_eq!(fs::read(&file).unwrap(), original);
     assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 1);
@@ -330,12 +332,8 @@ fn file_replies_keep_their_bytes_across_rejected_and_committed_writes() {
     );
     assert_eq!(fs::read(&missing).unwrap(), b"new");
     assert_eq!(
-        Reply::call(6, b"new", &file_options).view(),
-        (0, b"".as_slice())
-    );
-    assert_eq!(
         Reply::call(5, b"", &file_options).view(),
-        (0, b"new".as_slice())
+        (0, original.as_slice())
     );
     fs::remove_file(file).unwrap();
     assert_eq!(owner.view(), (0, original.as_slice()));

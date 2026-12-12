@@ -156,7 +156,7 @@ impl<'a> Recovery<'a> {
         .map_err(io)?;
         self.known_stage = Some(identity(&fd_stat(&candidate).map_err(io)?));
         stage_contents(&mut candidate, bytes, |staging| {
-            finder_tags::copy_to_staging(finder_tags::Source::OpenFile(original), staging)
+            finder_tags::copy_to_staging(original, staging)
         })
     }
 

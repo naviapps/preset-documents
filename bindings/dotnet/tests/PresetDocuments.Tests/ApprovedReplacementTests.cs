@@ -18,7 +18,7 @@ internal static class ApprovedReplacementTests
         await File.WriteAllBytesAsync(replacementCharacter, original);
         foreach (var alternate in new[] { Path.Combine(root.FullName, "\uD800.preset"), file + Path.DirectorySeparatorChar })
         {
-            await RequireInvalidPathAsync(() => PresetDocumentFiles.WriteAtomicallyAsync(replacement, alternate));
+            await RequireInvalidPathAsync(() => PresetDocumentFiles.WriteNewAsync(replacement, alternate));
             await RequireInvalidPathAsync(() => PresetDocumentFiles.CaptureReplacementAsync(alternate));
         }
         Require(File.ReadAllBytes(file).SequenceEqual(original));

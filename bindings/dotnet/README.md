@@ -139,12 +139,11 @@ internal sealed partial class PresetPayloadJson : JsonSerializerContext;
 ## File I/O
 
 Use `PresetDocumentFiles.ReadAsync(path, maximumByteCount, cancellationToken)` for
-bounded reads and `WriteAtomicallyAsync(data, path, maximumByteCount,
-cancellationToken)` for atomic replacement.
-Use `WriteNewAsync` with the same arguments to create a new file without
-overwriting. Pass absolute paths that can be encoded as UTF-8. The binding checks
-cancellation and the Rust byte budget before capturing an accepted write's bytes
-and returning its task. `FileAccess` exposes the native I/O kind in `Details`.
+bounded reads. Use `WriteNewAsync(data, path, maximumByteCount, cancellationToken)`
+to publish a new file without overwriting. Pass absolute paths that can be encoded as
+UTF-8. The binding checks cancellation and the Rust byte budget before capturing an
+accepted write's bytes and returning its task. `FileAccess` exposes the native I/O
+kind in `Details`.
 
 For a host confirmation to replace an existing revision, call
 `CaptureReplacementAsync(path, cancellationToken)` before asking the user and

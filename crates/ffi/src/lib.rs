@@ -10,7 +10,7 @@ use std::{borrow::Cow, path::Path};
 const MAXIMUM_OPTIONS_BYTES: usize = 16 * 1024;
 
 /// Native ABI version returned by `preset_documents_abi_version`.
-pub const PRESET_DOCUMENTS_ABI_VERSION: u32 = 4u32;
+pub const PRESET_DOCUMENTS_ABI_VERSION: u32 = 5u32;
 
 /// Owns the result bytes and their status. Release with `preset_documents_buffer_free`.
 pub struct Buffer {
@@ -135,7 +135,7 @@ fn process<'a>(
                 ),
             }
         }
-        5..=7 => {
+        5 | 7 => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
             struct FileOptions {
@@ -152,12 +152,7 @@ fn process<'a>(
                 return preset_documents_file_io::read(path, options.maximum_byte_count);
             }
             validate_write_size(length, options.maximum_byte_count)?;
-            let data = borrow_data();
-            if operation == 7 {
-                preset_documents_file_io::write_new(path, data, options.maximum_byte_count)?;
-            } else {
-                preset_documents_file_io::write_atomically(path, data, options.maximum_byte_count)?;
-            }
+            preset_documents_file_io::write_new(path, borrow_data(), options.maximum_byte_count)?;
             Ok(Vec::new())
         }
         8 => {
@@ -255,16 +250,14 @@ fn process<'a>(
 /// and the flag records discarded nonzero digits. Invalid timestamp text reports
 /// `invalidDocument`. Use a matching native library. The input text is unchanged.
 ///
-/// Optional file operations 5, 6 and 7 take `{path,maximumByteCount}` options.
+/// Optional file operations 5 and 7 take `{path,maximumByteCount}` options.
 /// Use an absolute UTF-8 path and a byte limit from 1 through 64 MiB. Operation 5
 /// reads bounded bytes with empty data. It follows symlinks to regular files,
 /// rejects Unix FIFOs without waiting for a writer and enforces the stream budget
-/// as the file grows. Operation 6 atomically writes with replacement and creates an
-/// initially absent destination exclusively. A concurrent creator reports `fileAccess`
-/// with kind `DestinationChanged`. Operation 7 creates without replacement and
-/// reports `destinationAlreadyExists` on collision. Both report `atomicNewUnsupported`
-/// when the platform or volume lacks exclusive creation for a new file. A successful
-/// write is committed. Parent directories are never created.
+/// as the file grows. Operation 7 publishes a new file without replacement and
+/// reports `destinationAlreadyExists` on collision or `atomicNewUnsupported`
+/// when the platform or volume lacks exclusive creation. Parent directories are
+/// never created. Operation 6 has been removed.
 ///
 /// Operation 10 checks the write budget without file I/O. Pass empty data and
 /// `{byteCount,maximumByteCount}` options. It returns empty bytes on success and
@@ -289,7 +282,7 @@ pub unsafe extern "C" fn preset_documents_process(
     options_length: usize,
 ) -> *mut Buffer {
     owned_result(|| {
-        if !matches!(operation, 6 | 7) && length > preset_documents::MAXIMUM_BYTES {
+        if operation != 7 && length > preset_documents::MAXIMUM_BYTES {
             return Err(Error::InputTooLarge {
                 byte_count: length,
                 maximum_byte_count: preset_documents::MAXIMUM_BYTES,
@@ -301,7 +294,7 @@ pub unsafe extern "C" fn preset_documents_process(
         {
             return Err(Error::InvalidConfiguration);
         }
-        // File writes validate their destination budget before borrowing these bytes.
+        // File creation validates its destination budget before borrowing these bytes.
         process(
             operation,
             unsafe { input_bytes(options, options_length) },

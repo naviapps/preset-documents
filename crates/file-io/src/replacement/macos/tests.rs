@@ -47,40 +47,38 @@ fn committed(outcome: ReplacementOutcome, expected: DisplacedIdentity) -> PathBu
     recovery.join("displaced-preset")
 }
 
-fn tag(file: &File, set: bool) -> Vec<u8> {
-    if set {
-        // SAFETY: The owned descriptor and fixed attribute name/data are valid.
-        let status = unsafe {
-            libc::fsetxattr(
-                file.as_raw_fd(),
-                TAG.as_ptr(),
-                TAG_BYTES.as_ptr().cast(),
-                TAG_BYTES.len(),
-                0,
-                0,
-            )
-        };
-        assert_eq!(status, 0, "{}", sys::Error::last_os_error());
-    }
+fn set_attribute(file: &File, name: &CStr, bytes: &[u8]) {
+    // SAFETY: The owned descriptor and attribute name/data remain valid.
+    let status = unsafe {
+        libc::fsetxattr(
+            file.as_raw_fd(),
+            name.as_ptr(),
+            bytes.as_ptr().cast(),
+            bytes.len(),
+            0,
+            0,
+        )
+    };
+    assert_eq!(status, 0, "{}", sys::Error::last_os_error());
+}
+
+fn attribute(file: &File, name: &CStr) -> sys::Result<Vec<u8>> {
     let mut buffer = [0_u8; 128];
     // SAFETY: The owned descriptor and attribute name/output buffer are valid.
     let length = unsafe {
         libc::fgetxattr(
             file.as_raw_fd(),
-            TAG.as_ptr(),
+            name.as_ptr(),
             buffer.as_mut_ptr().cast(),
             buffer.len(),
             0,
             0,
         )
     };
-    assert_eq!(
-        length,
-        TAG_BYTES.len() as isize,
-        "{}",
-        sys::Error::last_os_error()
-    );
-    buffer[..length as usize].to_vec()
+    if length < 0 {
+        return Err(sys::Error::last_os_error());
+    }
+    Ok(buffer[..length as usize].to_vec())
 }
 
 #[test]
@@ -93,7 +91,9 @@ fn approved_replacement_keeps_displaced_bytes_and_finder_tags() {
         .write(true)
         .open(&path)
         .unwrap();
-    assert_eq!(tag(&original, true), TAG_BYTES);
+    let other = c"com.example.preset-documents.fixture";
+    set_attribute(&original, TAG, TAG_BYTES);
+    set_attribute(&original, other, b"private metadata");
     let revision = capture(&path).unwrap();
     let replacement = replace(&revision, NEW, 64).unwrap();
     let displaced = committed(replacement, DisplacedIdentity::MatchesApprovedFile);
@@ -103,8 +103,15 @@ fn approved_replacement_keeps_displaced_bytes_and_finder_tags() {
     );
     assert_eq!(fs::read(&displaced).unwrap(), OLD);
     assert_eq!(fs::read(&path).unwrap(), NEW);
-    assert_eq!(tag(&File::open(displaced).unwrap(), false), TAG_BYTES);
-    assert_eq!(tag(&File::open(path).unwrap(), false), TAG_BYTES);
+    let displaced = File::open(displaced).unwrap();
+    let replacement = File::open(path).unwrap();
+    assert_eq!(attribute(&displaced, TAG).unwrap(), TAG_BYTES);
+    assert_eq!(attribute(&displaced, other).unwrap(), b"private metadata");
+    assert_eq!(attribute(&replacement, TAG).unwrap(), TAG_BYTES);
+    assert_eq!(
+        attribute(&replacement, other).unwrap_err().raw_os_error(),
+        Some(libc::ENOATTR)
+    );
 }
 
 #[test]

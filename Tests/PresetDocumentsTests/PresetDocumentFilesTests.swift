@@ -36,30 +36,18 @@ final class PresetDocumentFilesTests: XCTestCase {
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
   }
 
-  func testReadAndAtomicWriteMapTypedLimitsAndPreserveBytesOnCancellation() async throws {
+  func testReadEnforcesTheByteLimitAndHonorsCancellation() async throws {
     let root = try makeTemporaryDirectory()
-    let file = root.appendingPathComponent("日本語.preset")
-    try await PresetDocumentFiles.writeAtomically(Data("old".utf8), to: file, maximumByteCount: 3)
-    do {
-      try await PresetDocumentFiles.writeAtomically(
-        Data("excess".utf8), to: file, maximumByteCount: 3)
-      XCTFail("Expected output budget rejection")
-    } catch let error as PresetDocumentError {
-      XCTAssertEqual(error, .outputTooLarge(byteCount: 6, maximumByteCount: 3))
-    }
-    let previous = try await PresetDocumentFiles.read(from: file, maximumByteCount: 3)
-    XCTAssertEqual(previous, Data("old".utf8))
+    let file = root.appendingPathComponent("bounded.preset")
+    try Data("old".utf8).write(to: file)
     do {
       _ = try await PresetDocumentFiles.read(from: file, maximumByteCount: 2)
       XCTFail("Expected bounded read rejection")
     } catch let error as PresetDocumentError {
       XCTAssertEqual(error, .inputTooLarge(byteCount: 3, maximumByteCount: 2))
     }
-    try await PresetDocumentFiles.writeAtomically(Data("new".utf8), to: file)
-    XCTAssertEqual(try Data(contentsOf: file), Data("new".utf8))
     try await assertPreDispatchCancellation {
-      try await PresetDocumentFiles.writeAtomically(Data("cancelled".utf8), to: file)
+      try await PresetDocumentFiles.read(from: file, maximumByteCount: 3)
     }
-    XCTAssertEqual(try Data(contentsOf: file), Data("new".utf8))
   }
 }
