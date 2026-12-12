@@ -637,9 +637,19 @@ fn encode_envelopes<'a>(
 ) -> Result<Cow<'a, [u8]>, Error> {
     validate_decode_options(format, limits)?;
     let text = input_text(input, limits)?;
-    let mut output = BoundedOutput::new(limits.maximum_byte_count);
-    output.matching_input = reuse_input.then_some(input);
-    write_envelopes(&text, format, limits, root, false, output)
+    let matching_input = match &text {
+        Cow::Borrowed(_) => reuse_input.then_some(input),
+        // A matching wide document can keep its transcoded UTF-8 allocation.
+        Cow::Owned(text) => Some(text.as_bytes()),
+    };
+    if let Cow::Owned(bytes) = write_envelopes(&text, format, limits, root, false, matching_input)?
+    {
+        return Ok(Cow::Owned(bytes));
+    }
+    Ok(match text {
+        Cow::Borrowed(_) => Cow::Borrowed(input),
+        Cow::Owned(text) => Cow::Owned(text.into_bytes()),
+    })
 }
 
 /// Writes a host serializer's completed UTF-8 JSON using shared compact string
@@ -659,8 +669,7 @@ pub fn encode_typed_documents(
         Ok(None) | Err(Error::InvalidDocument) => (input_text(input, limits)?, false),
         Err(error) => return Err(error),
     };
-    let output = BoundedOutput::new(limits.maximum_byte_count);
-    write_envelopes(&text, format, limits, root, compact, output).map(Cow::into_owned)
+    write_envelopes(&text, format, limits, root, compact, None).map(Cow::into_owned)
 }
 
 fn write_envelopes<'a>(
@@ -669,8 +678,12 @@ fn write_envelopes<'a>(
     limits: &Limits,
     root: Root,
     compact_payload: bool,
-    mut output: BoundedOutput<'a>,
+    matching_input: Option<&'a [u8]>,
 ) -> Result<Cow<'a, [u8]>, Error> {
+    let mut output = BoundedOutput {
+        matching_input,
+        ..BoundedOutput::new(limits.maximum_byte_count)
+    };
     let mut serializer =
         serde_json::Serializer::with_formatter(&mut output, EnvelopeFormatter { compact_payload });
     match root {

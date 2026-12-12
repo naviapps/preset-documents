@@ -301,9 +301,11 @@ public static class PresetJsonCodec
         EncodeValue(documents?.Select(Envelope<T>.From), "collection", limits,
             documents is null ? null : () => documents.Count);
     /// <summary>Validates and decodes one document against the expected format.</summary>
+    /// <remarks>The input must remain unchanged until decoding completes.</remarks>
     public static PresetDocument<T> DecodeDocument<T>(byte[] data, PresetFormat format, PresetDocumentLimits? limits = null)
         => DecodeValue<Envelope<T>>(data, format, "document", limits).ToDocument();
     /// <summary>Validates and decodes a document collection against the expected format.</summary>
+    /// <remarks>The input must remain unchanged until decoding completes.</remarks>
     public static IReadOnlyList<PresetDocument<T>> DecodeDocuments<T>(byte[] data, PresetFormat format, PresetDocumentLimits? limits = null)
         => Array.ConvertAll(DecodeValue<Envelope<T>[]>(data, format, "collection", limits), static document => document.ToDocument());
     private static JsonSerializerOptions DocumentJson(int maximumDepth) => new()
@@ -350,12 +352,16 @@ public static class PresetJsonCodec
     private static T DecodeValue<T>(byte[] input, PresetFormat format, string root, PresetDocumentLimits? limits)
     {
         limits ??= new();
-        return Native.Call(2, input, new EnvelopeOptions(format?.ToWireFormat(), limits, root),
+        return Native.Call(15, input, new EnvelopeOptions(format?.ToWireFormat(), limits, root),
             PresetWireJson.Default.EnvelopeOptions, Decode);
 
         T Decode(ReadOnlySpan<byte> bytes)
         {
-            try { return JsonSerializer.Deserialize<T>(bytes, DocumentJson(limits.MaximumDepth)) ?? throw new JsonException(); }
+            try
+            {
+                var inputToDecode = bytes.IsEmpty ? input : bytes;
+                return JsonSerializer.Deserialize<T>(inputToDecode, DocumentJson(limits.MaximumDepth)) ?? throw new JsonException();
+            }
             catch (Exception failure) when (failure is not OutOfMemoryException and not AccessViolationException)
             {
                 throw InvalidDocument();

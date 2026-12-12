@@ -63,6 +63,7 @@ The C# constructor offers defaults when creating a new format.
 
 `PresetJsonCodec` applies `PresetDocumentLimits` using the
 [shared validation order and budgets](https://github.com/naviapps/preset-documents#boundaries).
+Keep input arrays unchanged until typed decoding completes.
 Rust validates JSON written by custom converters. When serialization fails, a
 Rust validation error takes precedence if one applies. A `JsonElement` payload
 retains integer and decimal tokens. An unpaired UTF-16 surrogate in a string,

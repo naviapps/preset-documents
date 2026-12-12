@@ -31,8 +31,10 @@ Require(arrayDocuments[0].Payload[1].GetRawText() == "9007199254740993");
 Require(arrayDocuments[0].Payload[2].GetRawText() == "18446744073709551616");
 var arrayRestored = PresetJsonCodec.DecodeDocuments<JsonElement>(PresetJsonCodec.Encode(arrayDocuments), format);
 Require(arrayRestored[0].Payload[2].GetRawText() == "18446744073709551616");
-using (var payload = PresetJsonCodec.DecodeDocument<JsonDocument>(envelopeInput, format).Payload)
+foreach (var input in new[] { envelopeInput.ToArray(), normalizedEnvelope.ToArray() })
 {
+    using var payload = PresetJsonCodec.DecodeDocument<JsonDocument>(input, format).Payload;
+    Array.Clear(input);
     var laterCall = PresetJsonCodec.NormalizeDocumentEnvelope(envelopeInput, format);
     Require(payload.RootElement[0].GetString() == "日本語😀");
     Require(payload.RootElement.GetRawText() == opaquePayload);
