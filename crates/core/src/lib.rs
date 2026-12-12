@@ -399,20 +399,10 @@ fn visit_collection<'a>(
 /// Read saved JSON as UTF-8, UTF-16 or UTF-32. The byte budget applies before
 /// transcoding; malformed Unicode is rejected rather than repaired.
 fn text(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
-    let (unit, little, skip) = match bytes {
-        [0xff, 0xfe, 0, 0, ..] => (4, true, 4),
-        [0, 0, 0xfe, 0xff, ..] => (4, false, 4),
-        [0xff, 0xfe, ..] => (2, true, 2),
-        [0xfe, 0xff, ..] => (2, false, 2),
-        [a, 0, 0, 0, ..] if *a != 0 => (4, true, 0),
-        [0, 0, 0, a, ..] if *a != 0 => (4, false, 0),
-        [a, 0, ..] if *a != 0 => (2, true, 0),
-        [0, a, ..] if *a != 0 => (2, false, 0),
-        _ => {
-            return std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-                .map(Cow::Borrowed)
-                .map_err(|_| Error::InvalidDocument);
-        }
+    let Some((unit, little, skip)) = wide_encoding(bytes) else {
+        return std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+            .map(Cow::Borrowed)
+            .map_err(|_| Error::InvalidDocument);
     };
     let bytes = &bytes[skip..];
     if !bytes.len().is_multiple_of(unit) {
@@ -445,6 +435,20 @@ fn text(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
             .collect::<Result<String, _>>()
     };
     decoded.map(Cow::Owned)
+}
+
+fn wide_encoding(bytes: &[u8]) -> Option<(usize, bool, usize)> {
+    Some(match bytes {
+        [0xff, 0xfe, 0, 0, ..] => (4, true, 4),
+        [0, 0, 0xfe, 0xff, ..] => (4, false, 4),
+        [0xff, 0xfe, ..] => (2, true, 2),
+        [0xfe, 0xff, ..] => (2, false, 2),
+        [a, 0, 0, 0, ..] if *a != 0 => (4, true, 0),
+        [0, 0, 0, a, ..] if *a != 0 => (4, false, 0),
+        [a, 0, ..] if *a != 0 => (2, true, 0),
+        [0, a, ..] if *a != 0 => (2, false, 0),
+        _ => return None,
+    })
 }
 
 fn check_input_size(byte_count: usize, maximum_byte_count: usize) -> Result<(), Error> {
@@ -552,7 +556,7 @@ pub fn decode(
     root: Root,
 ) -> Result<Vec<Document>, Error> {
     validate_decode_options(format, limits)?;
-    let text = input_text(input, limits, None)?;
+    let text = input_text(input, limits)?;
     if matches!(root, Root::Document) {
         return Ok(vec![decode_document(&text, format)?.into_document()?]);
     }
@@ -572,23 +576,10 @@ fn validate_decode_options(format: Option<&Format>, limits: &Limits) -> Result<(
     Ok(())
 }
 
-fn input_text<'a>(
-    input: &'a [u8],
-    limits: &Limits,
-    inspected_depth: Option<usize>,
-) -> Result<Cow<'a, str>, Error> {
+fn input_text<'a>(input: &'a [u8], limits: &Limits) -> Result<Cow<'a, str>, Error> {
     check_input_size(input.len(), limits.maximum_byte_count)?;
     let text = text(input)?;
-    // Typed string compaction already inspected UTF-8. Transcoded inputs still need inspection.
-    match (inspected_depth, &text) {
-        (Some(depth), Cow::Borrowed(_)) if depth > limits.maximum_depth => {
-            return Err(Error::NestingTooDeep {
-                maximum_depth: limits.maximum_depth,
-            });
-        }
-        (Some(_), Cow::Borrowed(_)) => {}
-        _ => check_strings_and_depth(&text, limits.maximum_depth)?,
-    }
+    check_strings_and_depth(&text, limits.maximum_depth)?;
     Ok(text)
 }
 
@@ -625,7 +616,8 @@ pub fn encode_document_envelopes(
     root: Root,
 ) -> Result<Vec<u8>, Error> {
     validate_decode_options(format, limits)?;
-    write_envelopes(input, format, limits, root, None)
+    let text = input_text(input, limits)?;
+    write_envelopes(&text, format, limits, root, false)
 }
 
 /// Writes a host serializer's completed UTF-8 JSON using shared compact string
@@ -639,94 +631,138 @@ pub fn encode_typed_documents(
 ) -> Result<Vec<u8>, Error> {
     validate_decode_options(format, limits)?;
     check_input_size(input.len(), MAXIMUM_BYTES)?;
-    let compact = match compact_typed_input(input, limits.maximum_byte_count) {
+    match inspect_typed_input(input, limits) {
+        Ok(Some((text, compact))) => write_envelopes(text, format, limits, root, compact),
         // Malformed strings keep the raw path's byte and depth error ordering.
-        Err(Error::InvalidDocument) => None,
-        compact => compact?,
-    };
-    match compact {
-        Some(input) => write_envelopes(&input.bytes, format, limits, root, Some(input.depth)),
-        None => write_envelopes(input, format, limits, root, None),
+        Ok(None) | Err(Error::InvalidDocument) => {
+            let text = input_text(input, limits)?;
+            write_envelopes(&text, format, limits, root, false)
+        }
+        Err(error) => Err(error),
     }
 }
 
 fn write_envelopes(
-    input: &[u8],
+    text: &str,
     format: Option<&Format>,
     limits: &Limits,
     root: Root,
-    inspected_depth: Option<usize>,
+    compact_payload: bool,
 ) -> Result<Vec<u8>, Error> {
-    let text = input_text(input, limits, inspected_depth)?;
+    let mut output = BoundedOutput::new(limits.maximum_byte_count);
+    let mut serializer =
+        serde_json::Serializer::with_formatter(&mut output, EnvelopeFormatter { compact_payload });
     match root {
         Root::Document => {
-            let document = decode_document(&text, format)?;
-            serialize_envelopes(std::slice::from_ref(&document), limits, root)
+            decode_document(text, format)?
+                .serialize(&mut serializer)
+                .map_err(|_| Error::InvalidDocument)?;
         }
         Root::Collection => {
-            let mut output = BoundedOutput::new(limits.maximum_byte_count);
-            let mut serializer = serde_json::Serializer::new(&mut output);
             let mut sequence = serializer
                 .serialize_seq(None)
                 .map_err(|_| Error::InvalidDocument)?;
-            visit_collection(&text, format, limits.maximum_document_count, |document| {
+            visit_collection(text, format, limits.maximum_document_count, |document| {
                 sequence
                     .serialize_element(&document)
                     .map_err(|_| Error::InvalidDocument)
             })?;
             sequence.end().map_err(|_| Error::InvalidDocument)?;
-            output.finish()
         }
+    }
+    output.finish()
+}
+
+struct EnvelopeFormatter {
+    compact_payload: bool,
+}
+
+impl serde_json::ser::Formatter for EnvelopeFormatter {
+    fn write_raw_fragment<W: ?Sized + io::Write>(
+        &mut self,
+        writer: &mut W,
+        fragment: &str,
+    ) -> io::Result<()> {
+        if self.compact_payload && has_compaction_candidate(fragment.as_bytes()) {
+            if let Ok(Some(_)) = write_compact_strings(fragment, writer) {
+                return Ok(());
+            }
+            return Err(io::Error::other("could not compact validated payload"));
+        }
+        writer.write_all(fragment.as_bytes())
     }
 }
 
-struct InspectedInput<'a> {
-    bytes: Cow<'a, [u8]>,
-    depth: usize,
-}
-
-fn compact_typed_input(input: &[u8], maximum: usize) -> Result<Option<InspectedInput<'_>>, Error> {
-    use io::Write;
-
-    // Serde already uses the other short escapes. When the bytes contain no
-    // candidate slash or Unicode escape, decode can validate the input once.
-    if !input.contains(&b'\\')
-        || !input
+fn has_compaction_candidate(input: &[u8]) -> bool {
+    input.contains(&b'\\')
+        && input
             .windows(2)
             .any(|pair| matches!(pair, [b'\\', b'/' | b'u']))
-    {
+}
+
+fn inspect_typed_input<'a>(
+    input: &'a [u8],
+    limits: &Limits,
+) -> Result<Option<(&'a str, bool)>, Error> {
+    if !has_compaction_candidate(input) || wide_encoding(input).is_some() {
         return Ok(None);
     }
     let text = std::str::from_utf8(input).map_err(|_| Error::InvalidDocument)?;
-    let mut output = BoundedOutput::new(maximum);
+    // Compaction cannot grow a validated string. Only inputs exceeding the
+    // byte budget need exact measurement, and that retains no transport bytes.
+    let (depth, compact) = if input.len() > limits.maximum_byte_count {
+        let mut measured = BoundedOutput::new(0);
+        let Some(inspection) = write_compact_strings(text, &mut measured)? else {
+            return Ok(None);
+        };
+        check_input_size(measured.byte_count, limits.maximum_byte_count)?;
+        inspection
+    } else {
+        let mut compact = false;
+        let (complete, depth) = inspect_strings_and_depth(text, usize::MAX, |_, literal, _| {
+            compact = compact || needs_compact_escape(literal);
+            Ok(())
+        })?;
+        if !complete {
+            return Ok(None);
+        }
+        (depth, compact)
+    };
+    if depth > limits.maximum_depth {
+        return Err(Error::NestingTooDeep {
+            maximum_depth: limits.maximum_depth,
+        });
+    }
+    Ok(Some((
+        text.strip_prefix('\u{feff}').unwrap_or(text),
+        compact,
+    )))
+}
+
+fn write_compact_strings(
+    text: &str,
+    writer: &mut (impl io::Write + ?Sized),
+) -> Result<Option<(usize, bool)>, Error> {
     let mut cursor = 0;
-    // No container or payload tree is materialized here. Decode applies the
-    // depth and collection limits after measuring the compact input.
     let (complete, depth) =
         inspect_strings_and_depth(text, usize::MAX, |start, literal, value| {
             if !needs_compact_escape(literal) {
                 return Ok(());
             }
-            output
-                .write_all(&input[cursor..start])
+            writer
+                .write_all(&text.as_bytes()[cursor..start])
                 .map_err(|_| Error::NativeFailure)?;
-            serde_json::to_writer(&mut output, value).map_err(|_| Error::NativeFailure)?;
+            serde_json::to_writer(&mut *writer, value).map_err(|_| Error::NativeFailure)?;
             cursor = start + literal.len();
             Ok(())
         })?;
     if !complete {
         return Ok(None);
     }
-    let bytes = if cursor == 0 {
-        Cow::Borrowed(input)
-    } else {
-        output
-            .write_all(&input[cursor..])
-            .map_err(|_| Error::NativeFailure)?;
-        check_input_size(output.byte_count, maximum)?;
-        Cow::Owned(output.bytes)
-    };
-    Ok(Some(InspectedInput { bytes, depth }))
+    writer
+        .write_all(&text.as_bytes()[cursor..])
+        .map_err(|_| Error::NativeFailure)?;
+    Ok(Some((depth, cursor != 0)))
 }
 
 struct BoundedOutput {
