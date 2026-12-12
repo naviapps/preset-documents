@@ -1,0 +1,51 @@
+[[native.artifacts]]
+id = "sdk"
+symbol_prefix = "preset_documents_"
+minimum_macos = "26.0"
+
+[checks.swift]
+inputs = ["Package.swift", "Sources", "Artifacts", "ThirdParty", "LICENSE"]
+executable = "PresetDocumentsConsumer"
+
+[checks.rust_c]
+git_url = "https://github.com/naviapps/preset-documents.git"
+rust_packages = ["preset-documents", "preset-documents-file-io"]
+
+[checks.rust_c.c]
+framework = "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework"
+header = "preset_documents.h"
+
+[checks.rust_c.c.options]
+path = "{owned}/c-consumer.preset"
+maximumByteCount = 4096
+
+[checks.windows_bindings]
+packages = ["preset-documents-ffi"]
+projects = ["bindings/dotnet/tests/PresetDocuments.Tests/PresetDocuments.Tests.csproj"]
+
+[checks.nuget]
+package_id = "NaviApps.PresetDocuments"
+fixtures = [
+  "fixtures/consumers/dotnet/Program.cs",
+  "fixtures/consumers/dotnet/ReflectionDisabled.cs",
+]
+windows_x64 = true
+
+[distribution.macos]
+commands = [["make", "test-distribution-tools", "test-native-bindings", "test-installed-consumers"]]
+
+[distribution.windows]
+commands = [
+  ["rustup", "install", "--no-self-update"],
+  ["sdk-tooling", "python", "-m", "unittest", "discover", "-s", "distribution/tests"],
+  [
+    "sdk-tooling",
+    "windows",
+    "--driver-prepares-headers",
+    "distribution/verify_windows.py",
+    "--export-native",
+  ],
+]
+
+[distribution.nuget]
+native = true

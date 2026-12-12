@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/NaviApps.PresetDocuments/NaviApps.PresetDocuments.csproj" />
+    <Content Include="../../../../fixtures/documents/legacy-presetkit-2.json" Link="fixtures/documents/legacy-presetkit-2.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
