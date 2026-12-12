@@ -1,26 +1,15 @@
 # PresetDocuments
 
-Rust-backed versioned preset documents for Swift, Rust, C and .NET.
+Versioned JSON preset documents for Rust and C.
 
-Swift sources and tests live in `Sources/` and `Tests/`; Rust crates live in
-`crates/`, with C ABI tests in `crates/ffi/tests/c/`. .NET projects use
-`bindings/dotnet/src/<project>/` and `bindings/dotnet/tests/<project>/`.
-`fixtures/documents/` contains shared sample documents, `fixtures/consumers/`
-contains independent SDK clients, and `distribution/` contains SDK-specific
-package checks. The native frameworks live in `Artifacts/`.
+- [Install for Rust or C](#packages).
+- [Read and publish preset files](#optional-file-io).
+- [Build and verify the SDK](#development-and-acceptance).
 
-## Start here
-
-- [Swift, Rust and C installation](#packages) and [the .NET guide](bindings/dotnet/README.md).
-- Swift API examples: [codec](#swift) and [file I/O](#optional-file-io).
-- [Maintainer setup and acceptance](#development-and-acceptance).
-
-Swift products require Swift 6.3 and macOS 26 or later. The tracked framework
-contains ARM64 and Intel slices. Native builds use the
-[pinned Rust toolchain](rust-toolchain.toml). The .NET 10 NuGet package contains
-native assets for macOS ARM64, macOS x64, and Windows x64.
-See [Windows package acceptance](#windows-package-acceptance)
-for maintainer checks, including x64 emulation on Windows ARM64.
+Existing users can pin
+[`191711aef4b9a94fefa65a5a59db612d1afcbef1`](https://github.com/naviapps/preset-documents/tree/191711aef4b9a94fefa65a5a59db612d1afcbef1)
+for the previous [SwiftPM package](https://github.com/naviapps/preset-documents/blob/191711aef4b9a94fefa65a5a59db612d1afcbef1/README.md#swift)
+and [.NET library](https://github.com/naviapps/preset-documents/blob/191711aef4b9a94fefa65a5a59db612d1afcbef1/bindings/dotnet/README.md).
 
 ## Boundaries
 
@@ -42,16 +31,9 @@ explicit positive inclusive range. Metadata has optional `id`, `title`, `created
 Unknown envelope/metadata fields are ignored. Known duplicate fields, malformed
 Unicode/JSON and invalid timestamps are rejected. Payload validation belongs to
 the host; its decoder failures must not masquerade as native or format errors.
-Swift `PresetMetadata.createdAtRFC3339` and .NET `PresetMetadata.CreatedAtRfc3339`
-expose the timestamp text chosen by the Rust codec, preserving nanosecond
-precision and offsets. Rust parses both authored and saved timestamp text with
-the same rules. Swift maps the canonical timestamp through Foundation's calendar
-and date precision. .NET projects the parsed instant and offset when it can
-represent the time exactly. The authored text remains available independently of
-the date projection. Rust rounds the fractional seconds of a Swift-authored
-`Date` before Foundation formats the calendar date. Rust exercises the full
-timestamp corpus for single documents and collections. Swift and .NET check
-representative inputs through their public codecs and native date types.
+Rust uses the same timestamp rules for authored and saved documents. The
+timestamp projection exposes normalized RFC3339 text, nanosecond fractions
+and offsets.
 
 JSON output is UTF-8. Saved UTF-8 (including BOM), UTF-16 and UTF-32 documents are
 read strictly. Original input and normalized output have separate byte checks;
@@ -61,19 +43,12 @@ Hosts may impose smaller limits. Single documents and document arrays are explic
 operations. The codec does not guess input roots or repair corrupt input. Default limits are 16 MiB, 65,536 documents and depth 128.
 The Rust encoder stops retaining output once the byte limit is exceeded. It
 continues counting to report the full encoded size in `outputTooLarge`.
-Swift and .NET validate limits in Rust before invoking host payload encoders;
-invalid configurations fail before converters or cyclic payloads are visited.
-Typed collection writes also check their full count before invoking those encoders
-and report that count in `tooManyDocuments`. Rust validates the serialized
-collection independently of its claimed count.
-Both omit unset envelope metadata fields before measuring typed encode input.
-Explicit null fields in a payload still contribute to the byte budget.
-Completed typed writes use Rust's compact UTF-8 string escapes for property
-names and values before measuring input. Numbers, whitespace and property order
-in the serializer's payload are retained. The original serializer transport has
-a separate 64 MiB ceiling, so an escaped transport from one binding can reach
-that ceiling with a smaller document. Read and envelope-normalization operations
-still measure saved input as supplied and retain its payload string escapes.
+The C preflight operation validates limits and an optional document count
+before host serialization. The Rust codec validates the serialized document
+independently. Typed writes use compact UTF-8 string escapes before measuring
+input. Numbers, whitespace and property order in payload JSON are retained.
+The serializer transport has a separate 64 MiB ceiling. Envelope normalization
+measures saved input as supplied and retains its payload string escapes.
 
 Collection reads enforce the document count while parsing: the first excess
 element is rejected before its envelope and opaque payload are materialized. The
@@ -88,30 +63,17 @@ with the bounded collection reader.
 
 ## Optional file I/O
 
-Select the `PresetDocumentsFileIO` Swift product and import it to use
-`PresetDocumentFiles.read(from:maximumByteCount:)` and
-`writeNew(_:to:maximumByteCount:)`. Rust callers use `read` and `write_new` in the
-independent `preset-documents-file-io` crate. .NET exposes `ReadAsync` and
-`WriteNewAsync` on `PresetDocumentFiles`.
-
-The Swift products separate codec and file I/O APIs. Both use the same native
-framework, whose FFI depends on both Rust crates; selecting only `PresetDocuments`
-does not remove native filesystem dependencies. .NET likewise exposes both APIs
-from one assembly and native library. The codec performs no file I/O.
-
-Paths are explicit and absolute in the language/C adapters. Reads accept regular
-files, including symbolic links to regular files, and inspect the opened handle.
-Swift URLs must be local file URLs: an empty host or case-insensitive `localhost`,
-without a user, password, port, query, fragment or percent-encoded slash.
-Swift and .NET reject paths ending in a directory separator or containing a NUL.
-.NET rejects paths that cannot be encoded as UTF-8 without replacing characters.
+Rust callers use `read` and `write_new` in the
+`preset-documents-file-io` crate. The C dispatcher uses operations 5 and 7
+with explicit absolute UTF-8 paths. Reads accept regular files, including
+symbolic links to regular files, and inspect the opened handle.
 Mounted network volumes remain accessible through their explicit local file paths.
 On Unix, opening a FIFO does not wait for a writer before rejecting its file type.
 Reads enforce their budget on the actual stream, including growth after metadata
 inspection. A file write exceeding its configured byte budget reports
-`outputTooLarge` with the submitted size and that budget. Both writes stage a
-temporary file beside the destination and sync its contents before publishing.
-`writeNew` uses an atomic operation that never replaces an existing destination,
+`outputTooLarge` with the submitted size and that budget. Writes stage a temporary
+file beside the destination and sync its contents before publication.
+`write_new` uses an atomic operation that never replaces an existing destination,
 including a directory or symbolic link.
 An occupied name reports `destinationAlreadyExists`. If the platform or volume
 does not support atomic creation without replacement, it reports
@@ -122,13 +84,11 @@ dispatch prevents work; a late read result is discarded, while a committed write
 keeps its actual result. Hosts retain file dialogs, security-scoped access and
 product import/export decisions. Errors expose an I/O kind without paths/content.
 
-For user-confirmed replacement on local macOS APFS, capture the regular file
-with Swift `PresetDocumentFiles.captureReplacement(at:)` before asking for
-approval, and pass that observation to `replaceApproved(_:with:maximumByteCount:)`.
-Rust exposes the same opt-in flow as `capture_replacement` and
-`replace_approved(&revision, bytes, maximum)`. The revision supplies the destination path.
-.NET exposes it as `CaptureReplacementAsync` and `ReplaceApprovedAsync` on
-`PresetDocumentFiles`.
+On local macOS APFS, use `capture_replacement` before asking the user to
+replace a regular file. After approval, pass that observation to
+`replace_approved`. The observation supplies the destination path. C callers
+capture with operation 8 and pass the observation bytes unchanged to
+`preset_documents_replace_approved`.
 The native adapter binds the observed parent and file revision to the path,
 checks again before and after staging, and exchanges entries without creating
 a missing destination. A detected change reports `destinationChanged`; other
@@ -151,77 +111,7 @@ the user; do not automatically open, remove or restore the displaced item.
 The retained entry is not an immutable copy, and these results do not promise
 power-loss durability.
 
-```swift
-import Foundation
-import PresetDocumentsFileIO
-
-func exportReplacingApprovedFile(
-  _ data: Data, at destination: URL,
-  confirm: (URL) async -> Bool
-) async throws -> PresetReplacementOutcome? {
-  let revision = try await PresetDocumentFiles.captureReplacement(at: destination)
-  guard await confirm(destination) else { return nil }
-  return try await PresetDocumentFiles.replaceApproved(revision, with: data)
-}
-```
-
 ## Packages
-
-### Swift
-
-Swift consumers pin `https://github.com/naviapps/preset-documents.git` to a full
-commit and select the `PresetDocuments` product. The tracked `CPresetDocuments`
-XCFramework permits SwiftPM installation without a consumer-side Rust toolchain.
-Authenticated repository access is configured by the consumer, never embedded here.
-
-For a standalone executable, save this as `Package.swift`, replacing the revision
-placeholder with a published full 40-character commit:
-
-```swift
-// swift-tools-version: 6.3
-import PackageDescription
-
-let package = Package(
-  name: "MyPresets",
-  platforms: [.macOS(.v26)],
-  dependencies: [
-    .package(
-      url: "https://github.com/naviapps/preset-documents.git",
-      revision: "<published-full-40-character-commit-revision>"),
-  ],
-  targets: [
-    .executableTarget(
-      name: "MyPresets",
-      dependencies: [
-        .product(name: "PresetDocuments", package: "preset-documents"),
-      ]),
-  ]
-)
-```
-
-Save this codec example as `Sources/MyPresets/main.swift`, then run
-`swift run MyPresets` from the consumer package directory:
-
-```swift
-import PresetDocuments
-
-struct Layout: Codable { let columns: Int }
-let format = try PresetFormat(identifier: "com.example.layout")
-let document = format.makeDocument(payload: Layout(columns: 2))
-let data = try PresetJSONCodec.encode(document)
-let restored = try PresetJSONCodec.decodeDocument(
-  Layout.self, from: data, matching: format,
-  limits: .init(maximumByteCount: 1_000_000))
-print(restored.payload.columns)
-```
-
-Add the `PresetDocumentsFileIO` product to the target only when using file APIs.
-The [external Swift fixture](https://github.com/naviapps/preset-documents/blob/main/fixtures/consumers/swift/Sources/PresetDocumentsConsumer/Consumer.swift)
-demonstrates both products in an owned temporary directory.
-
-`PresetFormat` validates both explicit construction and `Codable` decoding through
-Rust. Its three stored fields remain required when decoding; invalid identifiers or
-version ranges report `PresetDocumentError.invalidConfiguration`.
 
 ### Rust
 
@@ -234,100 +124,67 @@ preset-documents = { git = "https://github.com/naviapps/preset-documents.git", r
 preset-documents-file-io = { git = "https://github.com/naviapps/preset-documents.git", rev = "FULL_40_CHARACTER_PUBLISHED_COMMIT_ID" }
 ```
 
-The client owns its `Cargo.lock` and resolves its registry dependencies.
+The client owns its `Cargo.lock` and resolves its registry dependencies. See the
+[independent Rust client](fixtures/consumers/rust/src/main.rs) for codec and file
+operations.
 
 ### C
 
 `preset-documents-ffi` supplies the owned C ABI. A macOS C client uses the paired
 `CPresetDocuments.framework`, including its shipped `Headers`, native library,
-resources and notices. Copy it from the `macos-arm64_x86_64` slice under
-`Artifacts/CPresetDocuments.xcframework` at the selected revision.
-Include `<CPresetDocuments/preset_documents.h>` and link
-with `-F /absolute/installed/framework/directory -framework CPresetDocuments`,
-retaining a runtime search path to that installed directory. The framework
-contains the native SDK and C declarations. Retain the original `ThirdParty`
-notices with the payload.
+resources and notices. [Build the selected SDK revision](#development-and-acceptance)
+and copy the generated framework from the `macos-arm64_x86_64` slice under
+`Artifacts/CPresetDocuments.xcframework`.
 
-See the [independent C client](https://github.com/naviapps/preset-documents/blob/main/fixtures/consumers/c/main.c) for codec and file calls
-using only the installed header and framework.
+Include `<CPresetDocuments/preset_documents.h>` and link with
+`-F /absolute/installed/framework/directory -framework CPresetDocuments`.
+Set a runtime search path to the installed directory and keep the SDK's
+[third-party notices](ThirdParty) with the library.
+The [independent C client](fixtures/consumers/c/main.c) uses the installed
+framework and header.
 
-### .NET
+The [Windows C build](#windows-c-build-and-acceptance) uses the generated
+`preset_documents.h` and an x64 DLL from the same source revision.
 
-.NET consumers use `NaviApps.PresetDocuments`, `PresetFormat` and
-`PresetJsonCodec`. NuGet installs the appropriate source-matched native asset
-from the combined macOS and Windows x64 package. The distribution workflow
-retains the verified package as a CI artifact.
-See [package installation and .NET examples](bindings/dotnet/README.md).
+### C ABI
 
-### Shared native contract
+Operation 12 validates and exchanges a UTF-8 format object with `identifier`,
+`minimumSupportedVersion` and `currentVersion`. The Rust codec requires all
+three fields and rejects duplicate or unknown fields.
 
-Use Swift `PresetFormat.init(json:)` and `encodeJSON()` or .NET
-`PresetFormat.FromJson` and `ToJson` to exchange format settings. Both use the
-same Rust-validated UTF-8 object with `identifier`, `minimumSupportedVersion`
-and `currentVersion`. The reader requires all three fields and rejects duplicate
-or unknown fields. C dispatcher operation 12 exposes this contract.
+Rust's `normalize_document_envelopes` and C operation 2 take an explicit root.
+Normalization retains payload number spelling, string escapes and internal
+whitespace. Operation 15 returns empty success bytes when decoding can reuse
+its byte-identical input.
 
-Swift's `normalizeDocumentEnvelope` and .NET's `NormalizeDocumentEnvelope` validate
-a single document and normalize the envelope to UTF-8 JSON. Use the plural
-methods for collections. Both call the same Rust codec as
-`normalize_document_envelopes` and C dispatcher operation 2, which take an
-explicit root. Payload JSON retains its number spelling, string escapes and
-internal whitespace. The host decides how to interpret or migrate it.
-
-The C result status distinguishes successful bytes from typed error JSON.
-Copy a borrowed byte view before freeing its owner. Inputs must be readable for their
-lengths; null/size checks cannot establish arbitrary pointer validity. Do not free
-or mutate buffers concurrently. Allocation failure is not a recoverable contract.
-Swift result `Data` owns its bytes independently of later native calls or file changes.
-Its storage releases a transferred native buffer when it no longer needs the bytes;
-empty results release their native buffer immediately.
-
-Use the native artifact from the same revision as the bindings. ABI 5 removes
-operation 6. Use operation 7 to create a file or operation 8 and
-`preset_documents_replace_approved` for reviewed replacement on macOS APFS.
-Operation 15 serves typed Swift and .NET decoding. It preserves operation 2
-validation and returns empty success bytes when the binding can reuse its
-byte-identical input. Keep input buffers unchanged for the entire decode. Use
-operation 12 to validate formats and operation 13 to validate limits and the
-optional typed document count before host serialization. Use operation 8 to
-capture a replacement revision and pass those bytes to
-`preset_documents_replace_approved`. The revision supplies the destination path.
-C clients moving from ABI 2 must replace operations 1, 4 and 9 with these calls.
-The [shipped C header](Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework/Versions/A/Headers/preset_documents.h)
-describes each input and result.
+Use the header generated from the same revision as the library. Copy a
+borrowed result view before freeing its owner. Keep inputs readable and
+unchanged for their full lengths until the call completes. See the
+[C ABI documentation](crates/ffi/src/lib.rs) for arguments and result ownership.
 
 ## Development and acceptance
 
-On macOS 26 or later, run `make test` from the repository root with full Xcode
-and Swift 6.3 or later. The Swift suite uses the tracked XCFramework.
-
-For the full maintainer check, review [mise.toml](mise.toml) before trusting it.
-Fetch locked Cargo dependencies before offline checks on a new checkout or
-after a lockfile change.
+On macOS 26 or later, install full Xcode for the native ARM64 and x64 builds.
+Review [mise.toml](mise.toml) before trusting it. Fetch locked Cargo dependencies
+before offline checks on a new checkout or after a lockfile change.
 
 ```sh
 mise trust mise.toml
 mise install
-mise exec -- cargo fetch --locked --target host-tuple
+mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
+mise exec -- cargo fetch --locked
+mise exec -- make native
 mise exec -- make check
 ```
 
-`make check` runs source lint, Rust Clippy and tests, the complete .NET suite,
-strict Swift tests and the standalone SwiftPM consumer. Mise and uv fetch the
-public SDK Tooling CLI at the immutable revision in `mise.toml` for lint and the
-SwiftPM consumer check.
+`make native` builds or verifies the generated universal C framework and
+receipt. `make check` runs source lint, Rust Clippy and tests, and the C ABI
+tests against that framework, including recovery. Mise and uv select the public
+SDK Tooling revision declared by the checkout.
+Use `make lint` for source checks or `make format` for formatting.
 
-Run `mise exec -- make lint` or `mise exec -- make format` for source checks and formatting.
-These targets exclude vendored code, native artifacts and original notices.
-
-`make test-consumer` runs the [standalone Swift package](fixtures/consumers/swift/Package.swift)
-with isolated SwiftPM settings and caches. It uses only installable inputs and
-the tracked framework to check both products, including a codec round-trip,
-write budgets, create-only collisions and approved APFS replacement recovery.
-
-The [SDK workflow](.github/workflows/check.yml) runs the Swift tests and
-standalone SwiftPM consumer on macOS 26 and 27. The Windows x64 job runs Rust
-tests and exercises the .NET binding against a source-built DLL.
+The [SDK workflow](.github/workflows/check.yml) checks Rust on macOS and
+Windows x64 and checks the native C ABI on macOS.
 
 ### Fuzz the Rust codec
 
@@ -352,21 +209,13 @@ Add a focused stable Rust test when an input exposes a regression.
 
 ### Distribution checks
 
-From a clean, committed checkout, `mise exec -- make check-distribution` runs
-`test-bindings`, `test-installed-consumers` and the build-driver tests.
-`mise exec -- make test-bindings` verifies the tracked framework's hashes and C
-exports, runs C ownership and .NET tests, and runs fresh NuGet clients with and
-without JSON reflection. It writes the package and receipt to `.native-build/packages`.
-Use `mise exec -- make test-managed` to run just the .NET suite.
+From a clean, committed checkout, run `mise exec -- make native` and
+`mise exec -- make check-distribution`. The distribution gate checks the native
+framework and independent Rust and C clients.
 
-After changing native inputs, install both Darwin Rust targets and run
-`mise exec -- cargo fetch --locked` for all target dependencies. Rebuild with
-`mise exec -- make native`. The `[native]` declaration in
-[`sdk-tooling.toml`](sdk-tooling.toml) defines the build and its receipt inputs.
-The build generates the ignored
+The `[native]` declaration in [`sdk-tooling.toml`](sdk-tooling.toml) defines the
+build and its receipt inputs. The build generates the ignored
 `crates/ffi/include/preset_documents.h` and `crates/ffi/module.modulemap` files.
-Use `mise exec -- make generate-header` to generate just those files, or
-`mise exec -- make check-header` to compare them with the shipped copies.
 
 The public SDK Tooling repository runs the commands under `[distribution]` in
 [`sdk-tooling.toml`](sdk-tooling.toml) on macOS and Windows x64. Dispatch the
@@ -377,13 +226,8 @@ gh workflow run check-sdk-distribution.yml -R naviapps/sdk-tooling \
   -f sdk=preset-documents -f "revision=$(git rev-parse HEAD)"
 ```
 
-The macOS job runs `test-native-bindings` to verify the tracked framework and
-run the C and .NET tests. The run builds and tests the Windows x64 DLL, then
-combines it with the rebuilt macOS native assets in one NuGet package. Consumers
-on both platforms install the same package and exercise it with JSON reflection
-enabled and disabled. Download the `.nupkg` and `.nupkg.json` from the run's
-`preset-documents-nuget-…` artifact. Pass `-f windows-on-arm=true` to the
-dispatch command to also verify the x64 package on GitHub's Windows on Arm runner.
+The macOS job tests the built C framework and independent clients. The Windows
+job builds and tests the x64 C library.
 
 `make test-installed-consumers` checks UInt64/Unicode round-trips, typed document
 errors and create-only collisions in temporary Rust and C clients. The Rust
@@ -406,37 +250,27 @@ test remote authentication or GitHub reachability. The maintainer's macOS
 distribution job requests full history to run this gate.
 
 Original upstream notices and Rust runtime provenance remain under `ThirdParty/`.
-The shared macOS builder combines the notice bodies verbatim in
-`Resources/ThirdPartyNotices.txt`; NuGet packages retain the original notice files.
+The macOS framework includes their text in `Resources/ThirdPartyNotices.txt`.
 
-#### Windows package acceptance
+#### Windows C build and acceptance
 
-Use an owned Windows 11 runner with Python, Rust, the
-`x86_64-pc-windows-msvc` target and Visual Studio Build Tools. On ARM64, use
-ARM64 Python and Rust and install both ARM64 and x64 C++ components. On either
-host, use the x64 .NET SDK version pinned in [`global.json`](global.json).
-On Windows ARM64, its default path is `C:\Program Files\dotnet\x64\dotnet.exe`.
-Review [`mise.toml`](mise.toml), then install the pinned Python, uv and cbindgen
-from the SDK root.
+Use a clean checkout on Windows 11 with the [pinned Rust toolchain](rust-toolchain.toml)
+and Visual Studio Build Tools with x64 C++ support. On Windows ARM64, install
+both ARM64 and x64 C++ components. Review [mise.toml](mise.toml) before trusting
+it, then run these commands from the SDK root.
 
 ```powershell
-$env:DOTNET_BIN = 'C:\Program Files\dotnet\x64\dotnet.exe' # Set the x64 SDK path on this host.
 mise trust mise.toml
 mise install python uv cargo:cbindgen
-mise run --skip-tools sdk-tooling -- python -m distribution.verify_windows
+mise exec -- rustup target add x86_64-pc-windows-msvc
+mise run sdk-tooling -- python -m distribution.verify_windows
 ```
 
-The driver generates the C header, uses it to verify x64 native exports and run
-the C tests, then runs the .NET tests and restores the x64 development package
-into fresh consumers with and without JSON reflection. Its receipt records source,
-build inputs, compiler host and target, .NET SDK version and use of emulation.
-Use a clean committed checkout or an exact VM Runner workspace capture to tie
-the receipt to the tested source.
-
-The accepted package and receipt are written to `.native-build/win-x64/<version>`.
-Set `VM_RUNNER_ARTIFACTS_DIR` to retain them under `win-x64/<version>` there as well.
-The driver stages both copies before publishing and restores the previous local
-output if external publication or verification fails.
+The driver builds the x64 DLL, verifies its exports against the generated
+header and runs the C ABI fixture. The native build is retained in
+`.native-build/windows/win-x64`. For C integration, use its DLL and MSVC import
+library with `crates/ffi/include/preset_documents.h` from that build. Keep the
+runtime notices and build receipt with the distributed library.
 
 ## License
 

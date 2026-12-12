@@ -1,11 +1,10 @@
+[tooling]
+revision = "7b44c065540638a0e67516fe9277bb5252b643fe"
+
 [[native.artifacts]]
 id = "sdk"
 symbol_prefix = "preset_documents_"
 minimum_macos = "26.0"
-
-[checks.swift]
-inputs = ["Package.swift", "Sources", "Artifacts", "ThirdParty", "LICENSE"]
-executable = "PresetDocumentsConsumer"
 
 [checks.rust_c]
 git_url = "https://github.com/naviapps/preset-documents.git"
@@ -19,32 +18,20 @@ header = "preset_documents.h"
 path = "{owned}/c-consumer.preset"
 maximumByteCount = 4096
 
-[checks.windows_bindings]
-packages = ["preset-documents-ffi"]
-projects = ["bindings/dotnet/tests/PresetDocuments.Tests/PresetDocuments.Tests.csproj"]
-
-[checks.nuget]
-package_id = "NaviApps.PresetDocuments"
-fixtures = [
-  "fixtures/consumers/dotnet/Program.cs",
-  "fixtures/consumers/dotnet/ReflectionDisabled.cs",
-]
-windows_x64 = true
+[checks.bindings]
+abi_fixture = "crates/ffi/tests/c/abi.c"
 
 [distribution.macos]
-commands = [["make", "test-distribution-tools", "test-native-bindings", "test-installed-consumers"]]
+commands = [
+  ["rustup", "target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"],
+  ["cargo", "fetch", "--locked"],
+  ["sdk-tooling", "xcframework", "--ensure"],
+  ["make", "check-distribution"],
+]
 
 [distribution.windows]
 commands = [
   ["rustup", "install", "--no-self-update"],
-  ["sdk-tooling", "python", "-m", "unittest", "discover", "-s", "distribution/tests"],
-  [
-    "sdk-tooling",
-    "windows",
-    "distribution/verify_windows.py",
-    "--export-native",
-  ],
+  ["cargo", "test", "--workspace", "--locked", "--target", "x86_64-pc-windows-msvc"],
+  ["sdk-tooling", "windows", "distribution/verify_windows.py"],
 ]
-
-[distribution.nuget]
-native = true

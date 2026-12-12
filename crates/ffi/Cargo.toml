@@ -12,6 +12,9 @@ module = "CPresetDocuments"
 umbrella = false
 generated = true
 
+[package.metadata.xcframework]
+bundle-identifier = "com.naviapps.native.CPresetDocuments"
+
 [lib]
 name = "preset_documents"
 crate-type = ["cdylib"]
