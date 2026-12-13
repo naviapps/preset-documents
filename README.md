@@ -251,10 +251,11 @@ test remote authentication or GitHub reachability. The maintainer's macOS
 distribution job requests full history to run this gate.
 
 The pinned SDK Tooling reads registry notices from the Cargo archives verified
-against `Cargo.lock`. It combines them with the upstream notices and verified
-Rust runtime notices retained under `ThirdParty/`. The macOS framework carries
-the combined text in `Resources/ThirdPartyNotices.txt`. The Windows build
-retains the original notice files under its output's `ThirdParty/` directory.
+against `Cargo.lock`. It combines them with the retained upstream and Rust text
+notices and `COPYRIGHT-library.html` from the pinned compiler. The macOS
+framework carries the combined text in `Resources/ThirdPartyNotices.txt`.
+The Windows build retains the original notice files under its output's
+`ThirdParty/` directory.
 
 #### Windows C build and acceptance
 
@@ -281,5 +282,5 @@ and build receipt with the distributed library.
 ## License
 
 This project is available under the [MIT License](LICENSE). [ThirdParty](ThirdParty)
-contains retained upstream and Rust runtime notices. See
+contains retained upstream and Rust runtime notices and their provenance. See
 [distribution checks](#distribution-checks) for the notices shipped with native libraries.
