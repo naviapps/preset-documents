@@ -196,6 +196,44 @@ fn slash_rich_typed_exports_use_the_compact_four_mib_budget() {
         let encoded =
             encode_typed_documents(transport.as_bytes(), None, &limits, Root::Collection).unwrap();
         assert_eq!(encoded, expected.as_bytes());
+        let [
+            Document {
+                format_version,
+                metadata,
+                payload,
+            },
+        ] = decode(
+            transport.as_bytes(),
+            None,
+            &Limits::default(),
+            Root::Collection,
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        let borrowed = [Document {
+            format_version,
+            metadata,
+            payload: payload.as_ref(),
+        }];
+        assert_eq!(
+            encode_typed_collection(&borrowed, &format(), &limits).unwrap(),
+            expected.as_bytes()
+        );
+        assert_eq!(
+            encode_typed_collection(
+                &borrowed,
+                &format(),
+                &Limits {
+                    maximum_byte_count: MAXIMUM - 1,
+                    ..limits.clone()
+                }
+            ),
+            Err(Error::OutputTooLarge {
+                byte_count: MAXIMUM,
+                maximum_byte_count: MAXIMUM - 1,
+            })
+        );
         assert_eq!(
             encode_typed_documents(
                 transport.as_bytes(),
@@ -388,6 +426,48 @@ fn timestamp_projection_returns_floor_seconds_and_preserves_precision_evidence()
     assert_eq!(exact.nanoseconds, 100);
     assert_eq!(exact.offset_seconds, 0);
     assert!(!exact.has_subnanosecond_precision);
+}
+
+#[test]
+fn timestamp_from_epoch_rounds_before_changing_the_epoch() {
+    let epoch = 978_307_200;
+    for (seconds, whole, fraction) in [
+        (0.000_000_001, 0, 1),
+        (-0.125, -1, 875_000_000),
+        (0.999_999_999_6, 1, 0),
+        (-0.000_000_000_4, 0, 0),
+    ] {
+        let date = metadata_timestamp_from_epoch_seconds(seconds, epoch).unwrap();
+        assert_eq!(date.unix_timestamp(), epoch + whole);
+        assert_eq!(date.nanosecond(), fraction);
+        assert_eq!(date.offset(), time::UtcOffset::UTC);
+    }
+    let date = metadata_timestamp_from_epoch_seconds(-(i64::MIN as f64), i64::MIN).unwrap();
+    assert_eq!(date, time::OffsetDateTime::UNIX_EPOCH);
+}
+
+#[test]
+fn timestamp_from_epoch_rejects_nonfinite_or_unrepresentable_metadata() {
+    let minimum = time::Date::from_calendar_date(0, time::Month::January, 1)
+        .unwrap()
+        .midnight()
+        .assume_utc()
+        .unix_timestamp();
+    for (seconds, epoch) in [
+        (f64::NAN, 0),
+        (f64::INFINITY, 0),
+        (f64::NEG_INFINITY, 0),
+        (f64::MAX, i64::MIN),
+        (f64::MIN, i64::MAX),
+        (1.0, i64::MAX),
+        (0.0, i64::MIN),
+        (-1.0, minimum),
+    ] {
+        assert_eq!(
+            metadata_timestamp_from_epoch_seconds(seconds, epoch),
+            Err(Error::InvalidDocument)
+        );
+    }
 }
 
 #[test]

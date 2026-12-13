@@ -36,14 +36,11 @@ pub extern "C" fn preset_documents_timestamp_parts(seconds: f64) -> PresetDocume
         fraction: [b'0'; 9],
         fraction_length: 0,
     };
-    if !seconds.is_finite() {
+    let Some((whole, mut nanoseconds)) = preset_documents::timestamp_parts(seconds) else {
         return parts;
-    }
-    let whole = seconds.floor();
-    let mut nanoseconds = ((seconds - whole) * 1_000_000_000.0).round() as u32;
+    };
     parts.whole_seconds = whole;
-    if nanoseconds == 1_000_000_000 {
-        parts.whole_seconds = whole + 1.0;
+    if nanoseconds == 0 {
         return parts;
     }
     for digit in parts.fraction.iter_mut().rev() {

@@ -33,7 +33,9 @@ Unicode/JSON and invalid timestamps are rejected. Payload validation belongs to
 the host; its decoder failures must not masquerade as native or format errors.
 Rust uses the same timestamp rules for authored and saved documents. The
 timestamp projection exposes normalized RFC3339 text, nanosecond fractions
-and offsets.
+and offsets. Rust hosts can convert their own epoch-relative seconds to UTC
+metadata with `metadata_timestamp_from_epoch_seconds`. Conversion rounds to
+nanoseconds before shifting the epoch.
 
 JSON output is UTF-8. Saved UTF-8 (including BOM), UTF-16 and UTF-32 documents are
 read strictly. Original input and normalized output have separate byte checks;
@@ -49,6 +51,8 @@ independently. Typed writes use compact UTF-8 string escapes before measuring
 input. Numbers, whitespace and property order in payload JSON are retained.
 The serializer transport has a separate 64 MiB ceiling. Envelope normalization
 measures saved input as supplied and retains its payload string escapes.
+Rust callers building envelopes can pass borrowed payloads to
+`encode_typed_collection` to compact the collection as it is written.
 
 Collection reads enforce the document count while parsing: the first excess
 element is rejected before its envelope and opaque payload are materialized. The

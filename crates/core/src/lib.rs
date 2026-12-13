@@ -191,6 +191,44 @@ pub struct Metadata {
     pub producer_version: Option<String>,
 }
 
+/// Split seconds at nanosecond precision without changing the caller's epoch.
+/// The fraction is nonnegative and may carry into the whole seconds. Non-finite
+/// seconds have no timestamp parts.
+pub fn timestamp_parts(seconds: f64) -> Option<(f64, u32)> {
+    if !seconds.is_finite() {
+        return None;
+    }
+    let whole = seconds.floor();
+    let nanoseconds = ((seconds - whole) * 1_000_000_000.0).round() as u32;
+    Some(if nanoseconds == 1_000_000_000 {
+        (whole + 1.0, 0)
+    } else {
+        (whole, nanoseconds)
+    })
+}
+
+/// Convert seconds from a caller's epoch to a UTC timestamp for RFC3339 metadata.
+/// Round before adding the epoch so the conversion retains nanosecond precision.
+/// Non-finite seconds and dates outside RFC3339's year range are invalid.
+pub fn metadata_timestamp_from_epoch_seconds(
+    seconds: f64,
+    epoch_unix_seconds: i64,
+) -> Result<OffsetDateTime, Error> {
+    let (whole, nanoseconds) = timestamp_parts(seconds).ok_or(Error::InvalidDocument)?;
+    // A saturated float conversion is still outside i64 after any i64 epoch shift.
+    let unix_seconds = (whole as i128)
+        .checked_add(i128::from(epoch_unix_seconds))
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .ok_or(Error::InvalidDocument)?;
+    let date = OffsetDateTime::from_unix_timestamp(unix_seconds)
+        .and_then(|date| date.replace_nanosecond(nanoseconds))
+        .map_err(|_| Error::InvalidDocument)?;
+    if !(0..=9999).contains(&date.year()) {
+        return Err(Error::InvalidDocument);
+    }
+    Ok(date)
+}
+
 /// The portable creation time and the data a host needs to project its date type.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -231,10 +269,10 @@ pub fn project_metadata_timestamp(text: &str) -> Result<MetadataTimestampProject
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Document {
+pub struct Document<Payload = Box<RawValue>> {
     pub format_version: FormatVersion,
     pub metadata: Metadata,
-    pub payload: Box<RawValue>,
+    pub payload: Payload,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -871,7 +909,25 @@ impl io::Write for BoundedOutput<'_> {
 /// Normalizes the envelope to UTF-8 JSON without interpreting payload schemas.
 /// Output is checked independently because normalization may change byte length.
 pub fn encode(documents: &[Document], limits: &Limits, root: Root) -> Result<Vec<u8>, Error> {
-    encode_documents(documents, None, limits, root).map(Cow::into_owned)
+    encode_documents(documents, None, None, limits, root, false).map(Cow::into_owned)
+}
+
+/// Write caller-built envelopes with borrowed JSON payloads and compact string escapes.
+/// The encoded collection has the same byte, document count and depth limits as `encode`.
+pub fn encode_typed_collection(
+    documents: &[Document<&RawValue>],
+    format: &Format,
+    limits: &Limits,
+) -> Result<Vec<u8>, Error> {
+    encode_documents(
+        documents,
+        None,
+        Some(format),
+        limits,
+        Root::Collection,
+        true,
+    )
+    .map(Cow::into_owned)
 }
 
 /// Normalize a host-reviewed collection or document, reusing its original
@@ -883,21 +939,23 @@ pub fn encode_reusing_input<'a>(
     limits: &Limits,
     root: Root,
 ) -> Result<Cow<'a, [u8]>, Error> {
-    encode_documents(documents, Some(input), limits, root)
+    encode_documents(documents, Some(input), None, limits, root, false)
 }
 
-fn encode_documents<'a>(
-    documents: &[Document],
+fn encode_documents<'a, Payload: Serialize>(
+    documents: &[Document<Payload>],
     matching_input: Option<&'a [u8]>,
+    format: Option<&Format>,
     limits: &Limits,
     root: Root,
+    compact_payload: bool,
 ) -> Result<Cow<'a, [u8]>, Error> {
-    limits.validate()?;
+    validate_decode_options(format, limits)?;
     for document in documents {
         validate_version(
             &document.format_version.identifier,
             document.format_version.version,
-            None,
+            format,
         )?;
     }
     limits.check_document_count(documents.len())?;
@@ -905,10 +963,12 @@ fn encode_documents<'a>(
         matching_input,
         ..BoundedOutput::new(limits.maximum_byte_count)
     };
+    let mut serializer =
+        serde_json::Serializer::with_formatter(&mut output, EnvelopeFormatter { compact_payload });
     match root {
-        Root::Document if documents.len() == 1 => serde_json::to_writer(&mut output, &documents[0]),
+        Root::Document if documents.len() == 1 => documents[0].serialize(&mut serializer),
         Root::Document => return Err(Error::InvalidDocument),
-        Root::Collection => serde_json::to_writer(&mut output, documents),
+        Root::Collection => documents.serialize(&mut serializer),
     }
     .map_err(|_| Error::InvalidDocument)?;
     let output = output.finish()?;
