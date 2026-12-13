@@ -5,6 +5,9 @@ product policy, permission prompts, persistence and UI.
 
 Use Git on main. Preserve published commits and pinned dependencies; keep unfinished edits in the working tree and publish coherent main units without PRs.
 
+Use Git commit revisions for SDK development. Create version tags and releases
+only when explicitly requested for distribution.
+
 Build the macOS framework from the selected source with `make native`. Keep
 matching C headers, build receipts and runtime notices with distributed native
 libraries. Keep C ownership explicit and copy borrowed views before invoking
