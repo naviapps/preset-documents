@@ -227,7 +227,8 @@ gh workflow run check-sdk-distribution.yml -R naviapps/sdk-tooling \
 ```
 
 The macOS job tests the built C framework and independent clients. The Windows
-job builds and tests the x64 C library.
+job runs the Rust workspace tests and checks the x64 library with an independent
+C client.
 
 `make test-installed-consumers` checks UInt64/Unicode round-trips, typed document
 errors and create-only collisions in temporary Rust and C clients. The Rust
@@ -266,11 +267,11 @@ mise exec -- rustup target add x86_64-pc-windows-msvc
 mise run sdk-tooling -- python -m distribution.verify_windows
 ```
 
-The driver builds the x64 DLL, verifies its exports against the generated
-header and runs the C ABI fixture. The native build is retained in
-`.native-build/windows/win-x64`. For C integration, use its DLL and MSVC import
-library with `crates/ffi/include/preset_documents.h` from that build. Keep the
-runtime notices and build receipt with the distributed library.
+SDK Tooling builds the x64 DLL, verifies its exports against the generated
+header and runs the C fixture declared in `[checks.bindings]`. The native build
+is retained in `.native-build/windows/win-x64`. For C integration, use its DLL
+and MSVC import library with `crates/ffi/include/preset_documents.h` from that
+build. Keep the runtime notices and build receipt with the distributed library.
 
 ## License
 
