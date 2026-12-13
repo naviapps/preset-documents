@@ -139,7 +139,7 @@ and copy the generated framework from the `macos-arm64_x86_64` slice under
 Include `<CPresetDocuments/preset_documents.h>` and link with
 `-F /absolute/installed/framework/directory -framework CPresetDocuments`.
 Set a runtime search path to the installed directory and keep the SDK's
-[third-party notices](ThirdParty) with the library.
+bundled `Resources/ThirdPartyNotices.txt` with the library.
 The [independent C client](fixtures/consumers/c/main.c) uses the installed
 framework and header.
 
@@ -250,8 +250,11 @@ selects one boundary. This is local-mirror installation evidence and does not
 test remote authentication or GitHub reachability. The maintainer's macOS
 distribution job requests full history to run this gate.
 
-Original upstream notices and Rust runtime provenance remain under `ThirdParty/`.
-The macOS framework includes their text in `Resources/ThirdPartyNotices.txt`.
+The pinned SDK Tooling reads registry notices from the Cargo archives verified
+against `Cargo.lock`. It combines them with the upstream notices and verified
+Rust runtime notices retained under `ThirdParty/`. The macOS framework carries
+the combined text in `Resources/ThirdPartyNotices.txt`. The Windows build
+retains the original notice files under its output's `ThirdParty/` directory.
 
 #### Windows C build and acceptance
 
@@ -277,5 +280,6 @@ and build receipt with the distributed library.
 
 ## License
 
-This project is available under the [MIT License](LICENSE). Third-party components
-retain their original notices in [ThirdParty](ThirdParty).
+This project is available under the [MIT License](LICENSE). [ThirdParty](ThirdParty)
+contains retained upstream and Rust runtime notices. See
+[distribution checks](#distribution-checks) for the notices shipped with native libraries.
