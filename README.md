@@ -262,16 +262,18 @@ it, then run these commands from the SDK root.
 
 ```powershell
 mise trust mise.toml
-mise install python uv cargo:cbindgen
+mise install python uv
 mise exec -- rustup target add x86_64-pc-windows-msvc
-mise run sdk-tooling -- python -m distribution.verify_windows
+mise run sdk-tooling -- windows accept
 ```
 
-SDK Tooling builds the x64 DLL, verifies its exports against the generated
-header and runs the C fixture declared in `[checks.bindings]`. The native build
-is retained in `.native-build/windows/win-x64`. For C integration, use its DLL
-and MSVC import library with `crates/ffi/include/preset_documents.h` from that
-build. Keep the runtime notices and build receipt with the distributed library.
+SDK Tooling prepares the pinned cbindgen, checks and tests the Rust workspace,
+builds the x64 DLL and verifies its exports against the generated header. It
+runs the C fixture declared in `[checks.bindings]` against the verified DLL.
+The native build is retained in `.native-build/windows/win-x64`. For C
+integration, use its DLL and MSVC import library with
+`crates/ffi/include/preset_documents.h` from that build. Keep the runtime notices
+and build receipt with the distributed library.
 
 ## License
 

@@ -1,5 +1,5 @@
 [tooling]
-revision = "6858db9d93614657215f582fbb5ab43ea0e6a5ba"
+revision = "bcd6af5612c51a8591f3fd248f42c58854776f7d"
 
 [[native.artifacts]]
 id = "sdk"
@@ -21,6 +21,9 @@ maximumByteCount = 4096
 [checks.bindings]
 abi_fixture = "crates/ffi/tests/c/abi.c"
 
+[checks.windows]
+c_standard = "c11"
+
 [distribution.macos]
 commands = [
   ["rustup", "target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"],
@@ -32,6 +35,5 @@ commands = [
 [distribution.windows]
 commands = [
   ["rustup", "install", "--no-self-update"],
-  ["cargo", "test", "--workspace", "--locked", "--target", "x86_64-pc-windows-msvc"],
-  ["sdk-tooling", "windows", "distribution/verify_windows.py"],
+  ["sdk-tooling", "windows", "accept"],
 ]
