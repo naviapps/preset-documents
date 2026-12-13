@@ -168,24 +168,31 @@ unchanged for their full lengths until the call completes. See the
 
 ## Development and acceptance
 
-On macOS 26 or later, install full Xcode for the native ARM64 and x64 builds.
-Review [mise.toml](mise.toml) before trusting it. Fetch locked Cargo dependencies
-before offline checks on a new checkout or after a lockfile change.
+Use the [pinned Rust toolchain](rust-toolchain.toml) for source checks. Fetch
+locked Cargo dependencies before offline checks on a new checkout or after a
+lockfile change. `make check` runs Rust formatting, Clippy and tests.
+
+```sh
+cargo fetch --locked
+make check
+```
+
+Native C checks use macOS 26 or later and full Xcode for the native ARM64 and
+x64 builds. Review [mise.toml](mise.toml) before trusting it.
 
 ```sh
 mise trust mise.toml
 mise install
 mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
 mise exec -- cargo fetch --locked
-mise exec -- make native
-mise exec -- make check
+mise exec -- make check-bindings
 ```
 
-`make native` builds or verifies the generated universal C framework and
-receipt. `make check` runs source lint, Rust Clippy and tests, and the C ABI
-tests against that framework, including recovery. Mise and uv select the public
-SDK Tooling revision declared by the checkout.
-Use `make lint` for source checks or `make format` for formatting.
+`make check-bindings` runs repository-wide lint and C ABI tests, including
+recovery, against the source-matched universal C framework. Mise and uv select
+the public SDK Tooling revision declared by the checkout. Use `make native` to
+prepare just the framework, `make lint` for repository-wide lint or `make format`
+for formatting.
 
 The [SDK workflow](.github/workflows/check.yml) checks Rust on macOS and
 Windows x64 and checks the native C ABI on macOS.
@@ -213,9 +220,9 @@ Add a focused stable Rust test when an input exposes a regression.
 
 ### Distribution checks
 
-From a clean, committed checkout, run `mise exec -- make native` and
-`mise exec -- make check-distribution`. The distribution gate checks the native
-framework and independent Rust and C clients.
+From a clean, committed checkout, run `mise exec -- make check-distribution`.
+The distribution gate runs the Rust and native checks and exercises independent
+Rust and C clients.
 
 The `[native]` declaration in [`sdk-tooling.toml`](sdk-tooling.toml) defines the
 build and its receipt inputs. The build generates the ignored

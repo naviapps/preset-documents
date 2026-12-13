@@ -1,16 +1,20 @@
 SDK_TOOLING ?= mise run sdk-tooling --
 
 .DEFAULT_GOAL := check
-.PHONY: check check-source check-distribution lint format prepare-native native native-verify check-header generate-header test-c test-installed-consumers test-rust clean
+.PHONY: check check-source check-bindings check-distribution check-format lint format prepare-native \
+	native native-verify check-header generate-header test-c test-installed-consumers test-rust clean
 
 check: check-source
-check-source: lint test-rust test-c
-check-distribution: check-source test-installed-consumers
+check-source: check-format test-rust
+check-bindings: lint test-c
+check-distribution: check-source check-bindings test-installed-consumers
 
 lint:
 	$(SDK_TOOLING) quality check
 format:
 	$(SDK_TOOLING) quality format
+check-format:
+	cargo fmt --all -- --check
 prepare-native:
 	$(SDK_TOOLING) xcframework --ensure
 native: prepare-native
