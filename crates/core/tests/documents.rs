@@ -38,33 +38,18 @@ fn reviewed_documents_reuse_only_exact_output() {
     );
 }
 
-fn codec_outputs(
+fn round_trip(
     input: &[u8],
     format: &Format,
     limits: &Limits,
     root: Root,
-) -> [(&'static str, Result<Vec<u8>, Error>); 3] {
-    [
-        (
-            "normalize envelopes",
-            normalize_document_envelopes(input, format, limits, root),
-        ),
-        (
-            "decode and encode",
-            decode(input, Some(format), limits, root)
-                .and_then(|documents| encode(&documents, limits, root)),
-        ),
-        (
-            "encode typed documents",
-            encode_typed_documents(input, Some(format), limits, root),
-        ),
-    ]
+) -> Result<Vec<u8>, Error> {
+    let documents = decode(input, Some(format), limits, root)?;
+    encode(&documents, limits, root)
 }
 
 #[test]
-fn codec_modes_preserve_or_compact_payload_lexemes() {
-    use std::borrow::Cow;
-
+fn round_trip_normalizes_envelopes_and_preserves_payload_lexemes() {
     let payload = r#"{"z": 1.2300e+04, "a":9007199254740993,"escaped":"\u0061\/","nested": [ 2, 1 ],"dup":1,"dup":2}"#;
     let input = format!(
         r#"{{ "payload": {payload}, "metadata": null, "future": true,
@@ -84,94 +69,54 @@ fn codec_modes_preserve_or_compact_payload_lexemes() {
         };
         let format = format();
         let limits = Limits::default();
-        let expected_typed = expected.replace(r"\u0061\/", "a/");
+        let output = round_trip(input.as_bytes(), &format, &limits, root).unwrap();
+        assert_eq!(output, expected.as_bytes(), "{root:?}");
+        assert_eq!(round_trip(&output, &format, &limits, root).unwrap(), output);
         assert_eq!(
-            encode_document_envelopes(input.as_bytes(), None, &limits, root).unwrap(),
-            expected.as_bytes()
+            decode(input.as_bytes(), Some(&format), &limits, wrong_root).unwrap_err(),
+            Error::InvalidDocument,
         );
-        let normalized = expected.as_bytes();
-        assert!(matches!(
-            normalize_document_envelopes_for_decode(normalized, &format, &limits, root).unwrap(),
-            Cow::Borrowed(bytes) if std::ptr::eq(bytes, normalized)
-        ));
-        let trailing = format!("{expected} ");
-        assert!(matches!(
-            normalize_document_envelopes_for_decode(trailing.as_bytes(), &format, &limits, root)
-                .unwrap(),
-            Cow::Owned(bytes) if bytes == normalized
-        ));
-        for ((codec, actual), expected) in codec_outputs(input.as_bytes(), &format, &limits, root)
-            .into_iter()
-            .zip([&expected, &expected, &expected_typed])
-        {
-            let output = actual.unwrap();
-            assert_eq!(output, expected.as_bytes(), "{codec}, {root:?}");
-            assert_eq!(
-                normalize_document_envelopes(&output, &format, &limits, root).unwrap(),
-                output,
-                "{codec}, {root:?}",
-            );
-        }
-        for (codec, actual) in codec_outputs(input.as_bytes(), &format, &limits, wrong_root) {
-            assert_eq!(
-                actual,
-                Err(Error::InvalidDocument),
-                "{codec}, {wrong_root:?}"
-            );
-        }
     }
 }
 
 #[test]
-fn typed_string_escapes_measure_compact_utf8_without_rewriting_other_lexemes() {
-    let escaped = r#"{"\u0061": 1.2300e+04, "a":9007199254740993,"text":"\u003C\u96EA\u003E\u0026\u0027\u002B\u0060\/\uD83D\uDE00\uD840\uDC00\u00A0\u2028\uE000\u0022\u005C\u000A\u001F","controls":"\u0000\u000B\u000c\u000e\u001f","backslashes":"\\u0061\\\/"}"#;
+fn typed_collection_compacts_string_escapes_and_preserves_other_lexemes() {
+    let escaped = r#"{"\u0061": 1.2300e+04, "a":9007199254740993,"text":"\u003C\u96EA\u003E\u0026\u0027\u002B\u0060\/\uD83D\uDE00\uD840\uDC00\u00A0\u2028\uE000\u0022\u005C\u000A\u001F","controls":"\u0000\u000B\u000c\u000e\u001f","backslashes":"\\u0061\\\/","short":"C:\\Temp\n\r\f\b\t\""}"#;
     let compact = concat!(
         r#"{"a": 1.2300e+04, "a":9007199254740993,"text":"<雪>&'+`/😀𠀀"#,
         "\u{00a0}\u{2028}\u{e000}",
-        r#"\"\\\n\u001f","controls":"\u0000\u000b\f\u000e\u001f","backslashes":"\\u0061\\/"}"#
+        r#"\"\\\n\u001f","controls":"\u0000\u000b\f\u000e\u001f","backslashes":"\\u0061\\/","short":"C:\\Temp\n\r\f\b\t\""}"#
     );
-    for root in [Root::Document, Root::Collection] {
-        let document = |payload: &str| {
-            let document = format!(
-                r#"{{"formatVersion":{{"identifier":"com.example.presets","version":1}},"metadata":{{}},"payload":{payload}}}"#
-            );
-            match root {
-                Root::Document => document,
-                Root::Collection => format!("[{document}]"),
-            }
-        };
-        let input = document(escaped);
-        let expected = document(compact);
-        let limits = Limits {
-            maximum_byte_count: expected.len(),
-            ..Limits::default()
-        };
-        for transport in [input.as_str(), expected.as_str()] {
-            assert_eq!(
-                encode_typed_documents(transport.as_bytes(), None, &limits, root).unwrap(),
-                expected.as_bytes()
-            );
-            let maximum_byte_count = limits.maximum_byte_count - 1;
-            assert_eq!(
-                encode_typed_documents(
-                    transport.as_bytes(),
-                    None,
-                    &Limits {
-                        maximum_byte_count,
-                        ..limits.clone()
-                    },
-                    root,
-                ),
-                Err(Error::InputTooLarge {
-                    byte_count: expected.len(),
-                    maximum_byte_count,
-                })
-            );
-        }
+    let expected = format!(
+        r#"[{{"formatVersion":{{"identifier":"com.example.presets","version":1}},"metadata":{{}},"payload":{compact}}}]"#
+    );
+    let limits = Limits {
+        maximum_byte_count: expected.len(),
+        ..Limits::default()
+    };
+    let capped = Limits {
+        maximum_byte_count: expected.len() - 1,
+        ..limits.clone()
+    };
+    for raw_payload in [escaped, compact] {
+        let documents = [Document {
+            format_version: FormatVersion {
+                identifier: format().identifier,
+                version: 1,
+            },
+            metadata: Metadata::default(),
+            payload: serde_json::from_str(raw_payload).unwrap(),
+        }];
         assert_eq!(
-            normalize_document_envelopes(input.as_bytes(), &format(), &Limits::default(), root)
-                .unwrap(),
-            input.as_bytes()
+            encode_typed_collection(&documents, &format(), &limits).unwrap(),
+            expected.as_bytes()
+        );
+        assert_eq!(
+            encode_typed_collection(&documents, &format(), &capped),
+            Err(Error::OutputTooLarge {
+                byte_count: expected.len(),
+                maximum_byte_count: capped.maximum_byte_count,
+            })
         );
     }
 }
@@ -210,9 +155,6 @@ fn slash_rich_typed_exports_use_the_compact_four_mib_budget() {
             .replace(r#"\""#, r"\u0022"),
     ] {
         assert!(transport.len() > MAXIMUM);
-        let encoded =
-            encode_typed_documents(transport.as_bytes(), None, &limits, Root::Collection).unwrap();
-        assert_eq!(encoded, expected.as_bytes());
         let [
             Document {
                 format_version,
@@ -251,21 +193,6 @@ fn slash_rich_typed_exports_use_the_compact_four_mib_budget() {
                 maximum_byte_count: MAXIMUM - 1,
             })
         );
-        assert_eq!(
-            encode_typed_documents(
-                transport.as_bytes(),
-                None,
-                &Limits {
-                    maximum_byte_count: MAXIMUM - 1,
-                    ..limits.clone()
-                },
-                Root::Collection,
-            ),
-            Err(Error::InputTooLarge {
-                byte_count: MAXIMUM,
-                maximum_byte_count: MAXIMUM - 1,
-            }),
-        );
     }
     let restored = decode(
         expected.as_bytes(),
@@ -284,72 +211,6 @@ fn slash_rich_typed_exports_use_the_compact_four_mib_budget() {
             .all(|url| *url == repeated_url)
     );
     assert_eq!(urls[repeated_count], final_url);
-}
-
-#[test]
-fn typed_writes_retain_literal_backslashes_and_surrounding_short_escapes() {
-    let document = |payload: &str| {
-        format!(
-            r#"{{"formatVersion":{{"identifier":"com.example.presets","version":1}},"metadata":{{}},"payload":{payload}}}"#
-        )
-    };
-    let input = document(
-        r#"{"\\u0061":"\\/","short":"C:\\Temp\n\r\f\b\t\"","rewrite":"\u96EA\/\uD83D\uDE00"}"#,
-    );
-    let expected =
-        document(r#"{"\\u0061":"\\/","short":"C:\\Temp\n\r\f\b\t\"","rewrite":"雪/😀"}"#);
-    let limits = Limits {
-        maximum_byte_count: expected.len(),
-        ..Limits::default()
-    };
-    assert_eq!(
-        encode_typed_documents(input.as_bytes(), None, &limits, Root::Document).unwrap(),
-        expected.as_bytes()
-    );
-}
-
-#[test]
-fn typed_writes_preserve_limit_order_for_compact_and_malformed_strings() {
-    let escaped = br#"[[[["\u003C"]]]]"#;
-    let compact = br#"[[[["<"]]]]"#;
-    let canonical_escape = br#"[[[["\\u0061"]]]]"#;
-    let malformed = br#"[[[["\uD800"]]]]"#;
-    let malformed_short_escape = br#"[[[["\q"]]]]"#;
-    let unescaped_control = b"[[[[\"\x1f\"]]]]";
-    let incomplete = br#"[[[["\u003C"#;
-    for (transport, byte_count) in [
-        (escaped.as_slice(), compact.len()),
-        (canonical_escape.as_slice(), canonical_escape.len()),
-        (malformed.as_slice(), malformed.len()),
-        (
-            malformed_short_escape.as_slice(),
-            malformed_short_escape.len(),
-        ),
-        (unescaped_control.as_slice(), unescaped_control.len()),
-        (incomplete.as_slice(), incomplete.len()),
-    ] {
-        let mut limits = Limits {
-            maximum_byte_count: byte_count - 1,
-            maximum_depth: 3,
-            ..Limits::default()
-        };
-        let encode =
-            |limits: &Limits| encode_typed_documents(transport, None, limits, Root::Collection);
-        assert_eq!(
-            encode(&limits),
-            Err(Error::InputTooLarge {
-                byte_count,
-                maximum_byte_count: byte_count - 1,
-            })
-        );
-        limits.maximum_byte_count = byte_count;
-        assert_eq!(
-            encode(&limits),
-            Err(Error::NestingTooDeep { maximum_depth: 3 })
-        );
-        limits.maximum_depth = 4;
-        assert_eq!(encode(&limits), Err(Error::InvalidDocument));
-    }
 }
 
 #[test]
@@ -402,16 +263,8 @@ fn rfc3339_metadata_round_trips_in_documents_and_collections() {
     assert!(!cases.is_empty());
     let verify = |input: &str, expected: &str, root| {
         let limits = Limits::default();
-        let normalized =
-            normalize_document_envelopes(input.as_bytes(), &format(), &limits, root).unwrap();
+        let normalized = round_trip(input.as_bytes(), &format(), &limits, root).unwrap();
         assert_eq!(normalized, expected.as_bytes(), "{input}");
-        assert_eq!(
-            encode_typed_documents(input.as_bytes(), None, &limits, root).unwrap(),
-            expected.as_bytes(),
-            "{input}"
-        );
-        let decoded = decode(&normalized, Some(&format()), &limits, root).unwrap();
-        assert_eq!(encode(&decoded, &limits, root).unwrap(), normalized);
     };
     let mut input_collection = Vec::new();
     let mut canonical_collection = Vec::new();
@@ -504,16 +357,6 @@ fn invalid_rfc3339_metadata_is_never_coerced_into_a_date() {
         let format = format();
         let limits = Limits::default();
         for (input, root) in [(document, Root::Document), (collection, Root::Collection)] {
-            assert_eq!(
-                normalize_document_envelopes(input.as_bytes(), &format, &limits, root),
-                Err(Error::InvalidDocument),
-                "{timestamp:?}"
-            );
-            assert_eq!(
-                encode_typed_documents(input.as_bytes(), None, &limits, root),
-                Err(Error::InvalidDocument),
-                "{timestamp:?}"
-            );
             assert!(
                 matches!(
                     decode(input.as_bytes(), Some(&format), &limits, root),
@@ -818,14 +661,9 @@ fn configuration_limits_are_checked_before_payload_and_collection_count() {
         );
         for root in [Root::Document, Root::Collection] {
             assert_eq!(
-                normalize_document_envelopes(b"?", &format, &limits, root),
-                Err(Error::InvalidConfiguration),
+                decode(b"?", Some(&format), &limits, root).unwrap_err(),
+                Error::InvalidConfiguration,
                 "{json} before malformed saved {root:?}"
-            );
-            assert_eq!(
-                encode_typed_documents(b"?", None, &limits, root),
-                Err(Error::InvalidConfiguration),
-                "{json} before malformed typed {root:?}"
             );
         }
     }
@@ -865,14 +703,9 @@ fn depth_boundaries_include_the_envelope_and_collection_root() {
                 Ok(input.as_bytes().to_vec())
             };
             assert_eq!(
-                normalize_document_envelopes(input.as_bytes(), &format, limits, root),
+                round_trip(input.as_bytes(), &format, limits, root),
                 expected,
-                "{root:?} saved input at depth {depth}"
-            );
-            assert_eq!(
-                encode_typed_documents(input.as_bytes(), None, limits, root),
-                expected,
-                "{root:?} authored transport at depth {depth}"
+                "{root:?} at depth {depth}"
             );
         };
         // Normalization emits an empty metadata object when the input omits it.
@@ -888,10 +721,11 @@ fn depth_boundaries_include_the_envelope_and_collection_root() {
             maximum_depth: minimum_depth,
             ..Limits::default()
         };
-        for (codec, result) in codec_outputs(wrap(document).as_bytes(), &format, &depth_limit, root)
-        {
-            assert_eq!(result, Ok(wrap(&expected).into_bytes()), "{codec} {root:?}");
-        }
+        assert_eq!(
+            round_trip(wrap(document).as_bytes(), &format, &depth_limit, root),
+            Ok(wrap(&expected).into_bytes()),
+            "{root:?}"
+        );
 
         for depth in [64, 65, 96, 127, 128, 129, 192] {
             verify(depth, &Limits::default());
@@ -924,18 +758,15 @@ fn empty_collection_uses_one_level_and_two_bytes() {
         ..Limits::default()
     };
     let root = Root::Collection;
+    assert_eq!(round_trip(b"[]", &format, &limits, root).unwrap(), b"[]");
     assert_eq!(
-        normalize_document_envelopes(b"[]", &format, &limits, root).unwrap(),
-        b"[]"
-    );
-    assert_eq!(
-        encode_typed_documents(b"[]", None, &limits, root).unwrap(),
+        encode_typed_collection(&[], &format, &limits).unwrap(),
         b"[]"
     );
 }
 
 #[test]
-fn deepest_documents_preserve_payload_at_saved_and_typed_byte_boundaries() {
+fn deepest_documents_preserve_payload_at_saved_input_byte_boundaries() {
     let format = format();
     let defaults = Limits::default();
     for root in [Root::Document, Root::Collection] {
@@ -945,33 +776,14 @@ fn deepest_documents_preserve_payload_at_saved_and_typed_byte_boundaries() {
         let mut limits = defaults.clone();
         for input in [expected, &utf16] {
             limits.maximum_byte_count = input.len();
-            assert_eq!(
-                normalize_document_envelopes(input, &format, &limits, root).unwrap(),
-                expected
-            );
+            assert_eq!(round_trip(input, &format, &limits, root).unwrap(), expected);
             limits.maximum_byte_count -= 1;
             assert_eq!(
-                normalize_document_envelopes(input, &format, &limits, root),
-                Err(Error::InputTooLarge {
+                decode(input, Some(&format), &limits, root).unwrap_err(),
+                Error::InputTooLarge {
                     byte_count: input.len(),
                     maximum_byte_count: input.len() - 1,
-                })
-            );
-        }
-        let escaped = json.replace("日本語😀", r"\u65e5\u672c\u8a9e\uD83D\uDE00");
-        for input in [expected, escaped.as_bytes()] {
-            limits.maximum_byte_count = expected.len();
-            assert_eq!(
-                encode_typed_documents(input, None, &limits, root).unwrap(),
-                expected
-            );
-            limits.maximum_byte_count -= 1;
-            assert_eq!(
-                encode_typed_documents(input, None, &limits, root),
-                Err(Error::InputTooLarge {
-                    byte_count: expected.len(),
-                    maximum_byte_count: expected.len() - 1,
-                })
+                }
             );
         }
     }
@@ -984,7 +796,7 @@ fn normalized_bytes_use_an_independent_output_budget() {
         let expected = nested_preset(65, root).replacen(r#""title":"日本語😀""#, "", 1);
         let input = expected.replacen(r#","metadata":{}"#, "", 1);
         let normalize = |bytes, maximum_byte_count| {
-            normalize_document_envelopes(
+            round_trip(
                 bytes,
                 &format,
                 &Limits {
@@ -1021,7 +833,7 @@ fn normalized_bytes_use_an_independent_output_budget() {
 }
 
 #[test]
-fn final_metadata_is_checked_even_after_earlier_envelopes_fill_the_output_budget() {
+fn malformed_metadata_precedes_output_budget_errors() {
     let document =
         r#"{"formatVersion":{"identifier":"com.example.presets","version":1},"payload":null}"#;
     let leading = [document; 16].join(",");
@@ -1031,9 +843,8 @@ fn final_metadata_is_checked_even_after_earlier_envelopes_fill_the_output_budget
         maximum_byte_count: input.len(),
         ..Limits::default()
     };
-    let normalize = |input: &str| {
-        normalize_document_envelopes(input.as_bytes(), &format(), &limits, Root::Collection)
-    };
+    let normalize =
+        |input: &str| round_trip(input.as_bytes(), &format(), &limits, Root::Collection);
 
     assert!(matches!(
         normalize(&format!("[{leading},{document}]")),
@@ -1074,9 +885,11 @@ fn collection_admission_errors_precede_earlier_metadata_errors() {
             maximum_document_count,
             ..Limits::default()
         };
-        for (codec, result) in codec_outputs(input.as_bytes(), &format, &limits, Root::Collection) {
-            assert_eq!(result, Err(expected.clone()), "{codec}: {input}");
-        }
+        assert_eq!(
+            decode(input.as_bytes(), Some(&format), &limits, Root::Collection).unwrap_err(),
+            expected,
+            "{input}"
+        );
     }
 }
 
@@ -1096,25 +909,21 @@ fn object_only_envelopes_reject_positional_arrays_without_changing_count_precede
             (input.as_bytes().to_vec(), Root::Document),
             (format!("[{input}]").into_bytes(), Root::Collection),
         ] {
-            for (codec, actual) in codec_outputs(&bytes, &format, &limits, root) {
-                assert_eq!(
-                    actual,
-                    Err(Error::InvalidDocument),
-                    "{codec}: {input}, {root:?}"
-                );
-            }
-        }
-        let excess = [b"[".as_slice(), DOCUMENT, b",", input.as_bytes(), b"]"].concat();
-        for (codec, actual) in codec_outputs(&excess, &format, &limits, Root::Collection) {
             assert_eq!(
-                actual,
-                Err(Error::TooManyDocuments {
-                    document_count: 2,
-                    maximum_document_count: 1,
-                }),
-                "{codec}: {input}",
+                decode(&bytes, Some(&format), &limits, root).unwrap_err(),
+                Error::InvalidDocument,
+                "{input}, {root:?}"
             );
         }
+        let excess = [b"[".as_slice(), DOCUMENT, b",", input.as_bytes(), b"]"].concat();
+        assert_eq!(
+            decode(&excess, Some(&format), &limits, Root::Collection).unwrap_err(),
+            Error::TooManyDocuments {
+                document_count: 2,
+                maximum_document_count: 1,
+            },
+            "{input}",
+        );
     }
 }
 
@@ -1180,16 +989,14 @@ fn collection_limit_stops_before_deserializing_the_first_excess_document() {
         String::from_utf8([DOCUMENT, b",", DOCUMENT].concat()).unwrap(),
     ] {
         let input = [b"[".as_slice(), DOCUMENT, b",", tail.as_bytes(), b"]"].concat();
-        for (codec, actual) in codec_outputs(&input, &format, &limits, Root::Collection) {
-            assert_eq!(
-                actual,
-                Err(Error::TooManyDocuments {
-                    document_count: 2,
-                    maximum_document_count: 1,
-                }),
-                "{codec}, tail: {tail}",
-            );
-        }
+        assert_eq!(
+            decode(&input, Some(&format), &limits, Root::Collection).unwrap_err(),
+            Error::TooManyDocuments {
+                document_count: 2,
+                maximum_document_count: 1,
+            },
+            "tail: {tail}",
+        );
     }
 }
 
@@ -1272,48 +1079,6 @@ fn collection_count_short_circuit_keeps_whole_input_safety_checks() {
         .unwrap_err(),
         Error::NestingTooDeep { maximum_depth: 3 },
     );
-}
-
-#[test]
-fn collection_limits_measure_original_or_compacted_input_before_counting() {
-    let document = r#"{"formatVersion":{"identifier":"com.example.presets","version":1},"payload":"\u0061\/"}"#;
-    let input = format!("[{document},null,{{}}]");
-    let compacted_byte_count = input.replace(r"\u0061\/", "a/").len();
-    let format = format();
-
-    for (maximum_byte_count, typed_error) in [
-        (
-            input.len() - 1,
-            Error::TooManyDocuments {
-                document_count: 2,
-                maximum_document_count: 1,
-            },
-        ),
-        (
-            compacted_byte_count - 1,
-            Error::InputTooLarge {
-                byte_count: compacted_byte_count,
-                maximum_byte_count: compacted_byte_count - 1,
-            },
-        ),
-    ] {
-        let limits = Limits {
-            maximum_byte_count,
-            maximum_document_count: 1,
-            ..Limits::default()
-        };
-        assert_eq!(
-            normalize_document_envelopes(input.as_bytes(), &format, &limits, Root::Collection),
-            Err(Error::InputTooLarge {
-                byte_count: input.len(),
-                maximum_byte_count,
-            })
-        );
-        assert_eq!(
-            encode_typed_documents(input.as_bytes(), Some(&format), &limits, Root::Collection),
-            Err(typed_error)
-        );
-    }
 }
 
 #[test]

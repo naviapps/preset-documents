@@ -40,13 +40,12 @@ Hosts may impose smaller limits. Single documents and document arrays are explic
 operations. The codec does not guess input roots or repair corrupt input. Default limits are 16 MiB, 65,536 documents and depth 128.
 The Rust encoder stops retaining output once the byte limit is exceeded. It
 continues counting to report the full encoded size in `outputTooLarge`.
-Typed writes use compact UTF-8 string escapes before measuring input. Numbers,
-whitespace and property order in payload JSON are retained. Envelope
-normalization measures saved input as supplied and retains its payload string
-escapes. `normalize_document_envelopes_for_decode` borrows the original bytes
-when normalization would produce identical output. Callers building envelopes
-can pass borrowed payloads to
-`encode_typed_collection` to compact the collection as it is written.
+`decode` measures the original input bytes. `encode` normalizes the envelopes
+while preserving numbers, whitespace, property order and string escapes in
+payload JSON. `encode_reusing_input` borrows the original bytes when the result
+matches them exactly. Callers building a collection can pass borrowed JSON
+payloads to `encode_typed_collection`, which compacts payload string escapes
+before measuring its output.
 
 Collection reads enforce the document count while parsing: the first excess
 element is rejected before its envelope and opaque payload are materialized. The
@@ -118,6 +117,12 @@ The client owns its `Cargo.lock` and resolves its registry dependencies. See the
 [independent Rust client](fixtures/consumers/rust/src/main.rs) for codec and file
 operations.
 
+To migrate from `encode_document_envelopes`, `normalize_document_envelopes` or
+`normalize_document_envelopes_for_decode`, use `decode` followed by `encode` or
+`encode_reusing_input`. Replace `encode_typed_documents` by building a collection
+of envelopes with borrowed payloads and passing it to `encode_typed_collection`.
+If the source is already serialized, apply its input budget when decoding it.
+
 ## Development and acceptance
 
 Use the [pinned Rust toolchain](rust-toolchain.toml) for source checks. Fetch
@@ -137,10 +142,11 @@ the pinned SDK Tooling revision.
 
 ### Fuzz the Rust codec
 
-The optional `documents` target exercises single and collection envelope
-normalization on arbitrary bytes. Its seeds cover saved UTF-16 and UTF-32,
-deeply nested JSON and exact numeric payloads. Successful normalization must
-preserve payload lexemes, stay within the output budget and be idempotent.
+The optional `documents` target exercises decoding and re-encoding single
+documents and collections on arbitrary bytes. Its seeds cover saved UTF-16
+and UTF-32, deeply nested JSON and exact numeric payloads. Successful
+normalization must preserve payload lexemes, stay within the output budget
+and be idempotent.
 Use the separate fuzz workspace on macOS or Linux for a bounded local run.
 
 ```sh
