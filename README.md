@@ -6,11 +6,6 @@ Versioned JSON preset documents for Rust and C.
 - [Read and publish preset files](#optional-file-io).
 - [Build and verify the SDK](#development-and-acceptance).
 
-Existing users can pin
-[`191711aef4b9a94fefa65a5a59db612d1afcbef1`](https://github.com/naviapps/preset-documents/tree/191711aef4b9a94fefa65a5a59db612d1afcbef1)
-for the previous [SwiftPM package](https://github.com/naviapps/preset-documents/blob/191711aef4b9a94fefa65a5a59db612d1afcbef1/README.md#swift)
-and [.NET library](https://github.com/naviapps/preset-documents/blob/191711aef4b9a94fefa65a5a59db612d1afcbef1/bindings/dotnet/README.md).
-
 ## Boundaries
 
 Rust owns document envelopes, format identity/version checks, metadata validation,
