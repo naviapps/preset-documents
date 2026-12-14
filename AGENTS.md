@@ -8,11 +8,8 @@ Use Git on main. Preserve published commits and pinned dependencies; keep unfini
 Use Git commit revisions for SDK development. Create version tags and releases
 only when explicitly requested for distribution.
 
-Build the macOS framework from the selected source with `mise run prepare-native`.
-Keep matching C headers, build receipts and runtime notices with distributed
-native libraries. Keep C ownership explicit and copy borrowed views before
-invoking host callbacks. Test OS effects in owned isolated fixtures and report
-runtime coverage separately from compilation.
+Test filesystem effects in owned isolated fixtures and report runtime coverage
+separately from compilation. Use the independent Rust client for package checks.
 
 Use English documentation/comments. Keep `mise run check-source` and public
 GitHub-hosted CI usable from a fresh SDK clone with the public SDK Tooling pin in

@@ -102,16 +102,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "preset-documents-ffi"
-version = "0.1.0"
-dependencies = [
- "preset-documents",
- "preset-documents-file-io",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "preset-documents-file-io"
 version = "0.1.0"
 dependencies = [

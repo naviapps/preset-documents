@@ -63,6 +63,8 @@ fn codec_outputs(
 
 #[test]
 fn codec_modes_preserve_or_compact_payload_lexemes() {
+    use std::borrow::Cow;
+
     let payload = r#"{"z": 1.2300e+04, "a":9007199254740993,"escaped":"\u0061\/","nested": [ 2, 1 ],"dup":1,"dup":2}"#;
     let input = format!(
         r#"{{ "payload": {payload}, "metadata": null, "future": true,
@@ -83,6 +85,21 @@ fn codec_modes_preserve_or_compact_payload_lexemes() {
         let format = format();
         let limits = Limits::default();
         let expected_typed = expected.replace(r"\u0061\/", "a/");
+        assert_eq!(
+            encode_document_envelopes(input.as_bytes(), None, &limits, root).unwrap(),
+            expected.as_bytes()
+        );
+        let normalized = expected.as_bytes();
+        assert!(matches!(
+            normalize_document_envelopes_for_decode(normalized, &format, &limits, root).unwrap(),
+            Cow::Borrowed(bytes) if std::ptr::eq(bytes, normalized)
+        ));
+        let trailing = format!("{expected} ");
+        assert!(matches!(
+            normalize_document_envelopes_for_decode(trailing.as_bytes(), &format, &limits, root)
+                .unwrap(),
+            Cow::Owned(bytes) if bytes == normalized
+        ));
         for ((codec, actual), expected) in codec_outputs(input.as_bytes(), &format, &limits, root)
             .into_iter()
             .zip([&expected, &expected, &expected_typed])
@@ -1255,6 +1272,48 @@ fn collection_count_short_circuit_keeps_whole_input_safety_checks() {
         .unwrap_err(),
         Error::NestingTooDeep { maximum_depth: 3 },
     );
+}
+
+#[test]
+fn collection_limits_measure_original_or_compacted_input_before_counting() {
+    let document = r#"{"formatVersion":{"identifier":"com.example.presets","version":1},"payload":"\u0061\/"}"#;
+    let input = format!("[{document},null,{{}}]");
+    let compacted_byte_count = input.replace(r"\u0061\/", "a/").len();
+    let format = format();
+
+    for (maximum_byte_count, typed_error) in [
+        (
+            input.len() - 1,
+            Error::TooManyDocuments {
+                document_count: 2,
+                maximum_document_count: 1,
+            },
+        ),
+        (
+            compacted_byte_count - 1,
+            Error::InputTooLarge {
+                byte_count: compacted_byte_count,
+                maximum_byte_count: compacted_byte_count - 1,
+            },
+        ),
+    ] {
+        let limits = Limits {
+            maximum_byte_count,
+            maximum_document_count: 1,
+            ..Limits::default()
+        };
+        assert_eq!(
+            normalize_document_envelopes(input.as_bytes(), &format, &limits, Root::Collection),
+            Err(Error::InputTooLarge {
+                byte_count: input.len(),
+                maximum_byte_count,
+            })
+        );
+        assert_eq!(
+            encode_typed_documents(input.as_bytes(), Some(&format), &limits, Root::Collection),
+            Err(typed_error)
+        );
+    }
 }
 
 #[test]

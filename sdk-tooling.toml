@@ -1,42 +1,21 @@
 [tooling]
 revision = "459f612ffc830a07245b09c0aaa67813a6c379d2"
 
-[[native.artifacts]]
-id = "sdk"
-symbol_prefix = "preset_documents_"
-minimum_macos = "26.0"
-
 [checks.rust_c]
 git_url = "https://github.com/naviapps/preset-documents.git"
 rust_packages = ["preset-documents", "preset-documents-file-io"]
 
-[checks.rust_c.c]
-framework = "Artifacts/CPresetDocuments.xcframework/macos-arm64_x86_64/CPresetDocuments.framework"
-header = "preset_documents.h"
-
-[checks.rust_c.c.options]
-path = "{owned}/c-consumer.preset"
-maximumByteCount = 4096
-
-[checks.bindings]
-abi_fixture = "crates/ffi/tests/c/abi.c"
-
-[checks.windows]
-c_standard = "c11"
-
 [distribution.macos]
 commands = [
-  ["rustup", "target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"],
   ["cargo", "fetch", "--locked"],
-  ["sdk-tooling", "xcframework", "--ensure"],
   ["mise", "run", "check-source"],
   ["sdk-tooling", "quality", "check"],
-  ["sdk-tooling", "check-binding", "c"],
-  ["sdk-tooling", "rust-c-consumers"],
+  ["sdk-tooling", "rust-c-consumers", "--language", "rust"],
 ]
 
 [distribution.windows]
 commands = [
   ["rustup", "install", "--no-self-update"],
-  ["sdk-tooling", "windows", "accept"],
+  ["cargo", "test", "--workspace", "--locked", "--target", "x86_64-pc-windows-msvc"],
+  ["sdk-tooling", "rust-c-consumers", "--language", "rust", "--windows-architecture", "x64"],
 ]

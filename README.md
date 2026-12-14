@@ -1,8 +1,8 @@
 # PresetDocuments
 
-Versioned JSON preset documents for Rust and C.
+Versioned JSON preset documents for Rust.
 
-- [Install for Rust or C](#packages).
+- [Install the Rust packages](#packages).
 - [Read and publish preset files](#optional-file-io).
 - [Build and verify the SDK](#development-and-acceptance).
 
@@ -40,13 +40,12 @@ Hosts may impose smaller limits. Single documents and document arrays are explic
 operations. The codec does not guess input roots or repair corrupt input. Default limits are 16 MiB, 65,536 documents and depth 128.
 The Rust encoder stops retaining output once the byte limit is exceeded. It
 continues counting to report the full encoded size in `outputTooLarge`.
-The C preflight operation validates limits and an optional document count
-before host serialization. The Rust codec validates the serialized document
-independently. Typed writes use compact UTF-8 string escapes before measuring
-input. Numbers, whitespace and property order in payload JSON are retained.
-The serializer transport has a separate 64 MiB ceiling. Envelope normalization
-measures saved input as supplied and retains its payload string escapes.
-Rust callers building envelopes can pass borrowed payloads to
+Typed writes use compact UTF-8 string escapes before measuring input. Numbers,
+whitespace and property order in payload JSON are retained. Envelope
+normalization measures saved input as supplied and retains its payload string
+escapes. `normalize_document_envelopes_for_decode` borrows the original bytes
+when normalization would produce identical output. Callers building envelopes
+can pass borrowed payloads to
 `encode_typed_collection` to compact the collection as it is written.
 
 Collection reads enforce the document count while parsing: the first excess
@@ -56,15 +55,12 @@ element is rejected before its envelope and opaque payload are materialized. The
 validated, so a count error can precede a malformed excess envelope or payload.
 Original byte, Unicode/string and depth checks still inspect the whole input
 first, including decoding strings; this does not provide streaming file I/O.
-Rust `encode` already receives a document slice and reports that slice's full
-length for a count error. C read and write operations both parse their input
-with the bounded collection reader.
+`encode` receives a document slice and reports that slice's full length for
+a count error.
 
 ## Optional file I/O
 
-Rust callers use `read` and `write_new` in the
-`preset-documents-file-io` crate. The C dispatcher uses operations 5 and 7
-with explicit absolute UTF-8 paths. Reads accept regular files, including
+Use `read` and `write_new` in `preset-documents-file-io`. Reads accept regular files, including
 symbolic links to regular files, and inspect the opened handle.
 Mounted network volumes remain accessible through their explicit local file paths.
 On Unix, opening a FIFO does not wait for a writer before rejecting its file type.
@@ -78,16 +74,13 @@ An occupied name reports `destinationAlreadyExists`. If the platform or volume
 does not support atomic creation without replacement, it reports
 `atomicNewUnsupported`; this includes exFAT on the verified macOS build.
 Parent directories are never created. Success reports a
-committed file, not guaranteed power-loss durability. A cancellation before
-dispatch prevents work; a late read result is discarded, while a committed write
-keeps its actual result. Hosts retain file dialogs, security-scoped access and
-product import/export decisions. Errors expose an I/O kind without paths/content.
+committed file, not guaranteed power-loss durability. Hosts retain file dialogs,
+security-scoped access, cancellation and product import/export decisions. Errors
+expose an I/O kind without paths or content.
 
 On local macOS APFS, use `capture_replacement` before asking the user to
 replace a regular file. After approval, pass that observation to
-`replace_approved`. The observation supplies the destination path. C callers
-capture with operation 8 and pass the observation bytes unchanged to
-`preset_documents_replace_approved`.
+`replace_approved`. The observation supplies the destination path.
 The native adapter binds the observed parent and file revision to the path,
 checks again before and after staging, and exchanges entries without creating
 a missing destination. A detected change reports `destinationChanged`; other
@@ -112,8 +105,6 @@ power-loss durability.
 
 ## Packages
 
-### Rust
-
 Rust consumers install `preset-documents` from the public Git repository.
 Add `preset-documents-file-io` for file APIs. Pin both packages to the same commit:
 
@@ -126,40 +117,6 @@ preset-documents-file-io = { git = "https://github.com/naviapps/preset-documents
 The client owns its `Cargo.lock` and resolves its registry dependencies. See the
 [independent Rust client](fixtures/consumers/rust/src/main.rs) for codec and file
 operations.
-
-### C
-
-`preset-documents-ffi` supplies the owned C ABI. A macOS C client uses the paired
-`CPresetDocuments.framework`, including its shipped `Headers`, native library,
-resources and notices. [Build the selected SDK revision](#development-and-acceptance)
-and copy the generated framework from the `macos-arm64_x86_64` slice under
-`Artifacts/CPresetDocuments.xcframework`.
-
-Include `<CPresetDocuments/preset_documents.h>` and link with
-`-F /absolute/installed/framework/directory -framework CPresetDocuments`.
-Set a runtime search path to the installed directory and keep the SDK's
-bundled `Resources/ThirdPartyNotices.txt` with the library.
-The [independent C client](fixtures/consumers/c/main.c) uses the installed
-framework and header.
-
-The [Windows C build](#windows-c-build-and-acceptance) uses the generated
-`preset_documents.h` and an x64 DLL from the same source revision.
-
-### C ABI
-
-Operation 12 validates and exchanges a UTF-8 format object with `identifier`,
-`minimumSupportedVersion` and `currentVersion`. The Rust codec requires all
-three fields and rejects duplicate or unknown fields.
-
-Rust's `normalize_document_envelopes` and C operation 2 take an explicit root.
-Normalization retains payload number spelling, string escapes and internal
-whitespace. Operation 15 returns empty success bytes when decoding can reuse
-its byte-identical input.
-
-Use the header generated from the same revision as the library. Copy a
-borrowed result view before freeing its owner. Keep inputs readable and
-unchanged for their full lengths until the call completes. See the
-[C ABI documentation](crates/ffi/src/lib.rs) for arguments and result ownership.
 
 ## Development and acceptance
 
@@ -174,25 +131,9 @@ cargo fetch --locked
 mise run --skip-tools check-source
 ```
 
-Native C checks use macOS 26 or later and full Xcode for the native ARM64 and
-x64 builds.
-
-```sh
-mise install
-mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
-mise exec -- cargo fetch --locked
-mise run check-bindings
-```
-
-`mise run check-bindings` runs repository-wide lint and C ABI tests, including
-recovery, against the source-matched universal C framework. Mise and uv select
-the public SDK Tooling revision declared by the checkout. Use
-`mise run prepare-native` to prepare the framework alone. Run
-`mise run sdk-tooling -- quality check` for repository-wide lint or use
-`quality format` with the same task to format.
-
-The [SDK workflow](.github/workflows/check.yml) checks Rust on macOS and
-Windows x64 and checks the native C ABI on macOS.
+The [SDK workflow](.github/workflows/check.yml) checks Rust on macOS and Windows
+x64. `mise run sdk-tooling -- quality check` runs repository-wide lint through
+the pinned SDK Tooling revision.
 
 ### Fuzz the Rust codec
 
@@ -217,16 +158,13 @@ Add a focused stable Rust test when an input exposes a regression.
 
 ### Distribution checks
 
-From a clean, committed checkout, run `mise run check-distribution`.
-The distribution gate runs the Rust and native checks and exercises independent
-Rust and C clients.
+From a clean, committed checkout, run `mise run check-distribution` on macOS or
+Windows x64. The [distribution plan](sdk-tooling.toml) runs the workspace tests
+and an independent Rust client that resolves the exact SDK Git commit with its
+own lockfile. The client checks UInt64 and Unicode round-trips, typed document
+errors and create-only collisions. Its fresh Cargo cache needs registry access.
 
-The `[native]` declaration in [`sdk-tooling.toml`](sdk-tooling.toml) defines the
-build and its receipt inputs. The build generates the ignored
-`crates/ffi/include/preset_documents.h` and `crates/ffi/module.modulemap` files.
-
-The public SDK Tooling repository runs the commands under `[distribution]` in
-[`sdk-tooling.toml`](sdk-tooling.toml) on macOS and Windows x64. Dispatch the
+Run the same plan on public hosted runners by dispatching the SDK Tooling
 workflow with the full SDK commit SHA on `main`:
 
 ```sh
@@ -234,61 +172,19 @@ gh workflow run check-sdk-distribution.yml -R naviapps/sdk-tooling \
   -f sdk=preset-documents -f "revision=$(git rev-parse HEAD)"
 ```
 
-The macOS job tests the built C framework and independent clients. The Windows
-job runs the Rust workspace tests and checks the x64 library with an independent
-C client.
-
-After `mise run prepare-native`, `mise run sdk-tooling -- rust-c-consumers`
-checks UInt64/Unicode round-trips, typed document errors and create-only
-collisions in temporary Rust and C clients. The Rust client uses the clean
-producer's exact revision with its own lockfile. The C client uses a copy of the
-prepared public framework, header and notices. Supply a complete verified
-repository or bundle for a shallow checkout:
+Use a complete, verified repository or bundle when the SDK checkout is shallow.
+Choose a new `--evidence` path outside the checkout:
 
 ```sh
-mise run sdk-tooling -- rust-c-consumers --revision FULL_40_CHARACTER_CURRENT_COMMIT_ID \
+mise run sdk-tooling -- rust-c-consumers --language rust --revision FULL_40_CHARACTER_CURRENT_COMMIT_ID \
   --git-source /absolute/verified/preset-documents.git \
   --evidence /absolute/owned-artifacts/preset-installed-consumers.json
 ```
 
-The external Rust client needs registry access for its initial fetch; the
-producer's Cargo cache does not fill the client's fresh cache. Choose a new
-`--evidence` path outside the checkout. `--language rust` or `--language c`
-selects one boundary. This is local-mirror installation evidence and does not
-test remote authentication or GitHub reachability. The maintainer's macOS
-distribution job requests full history to run this gate.
-
-The pinned SDK Tooling reads registry notices from the Cargo archives verified
-against `Cargo.lock`. It combines them with the retained upstream and Rust text
-notices and `COPYRIGHT-library.html` from the pinned compiler. The macOS
-framework carries the combined text in `Resources/ThirdPartyNotices.txt`.
-The Windows build retains the original notice files under its output's
-`ThirdParty/` directory.
-
-#### Windows C build and acceptance
-
-Use a clean checkout on Windows 11 with the [pinned Rust toolchain](rust-toolchain.toml)
-and Visual Studio Build Tools with x64 C++ support. On Windows ARM64, install
-both ARM64 and x64 C++ components. Review [mise.toml](mise.toml) before trusting
-it, then run these commands from the SDK root.
-
-```powershell
-mise trust mise.toml
-mise install python uv
-mise exec -- rustup target add x86_64-pc-windows-msvc
-mise run sdk-tooling -- windows accept
-```
-
-SDK Tooling prepares the pinned cbindgen, checks and tests the Rust workspace,
-builds the x64 DLL and verifies its exports against the generated header. It
-runs the C fixture declared in `[checks.bindings]` against the verified DLL.
-The native build is retained in `.native-build/windows/win-x64`. For C
-integration, use its DLL and MSVC import library with
-`crates/ffi/include/preset_documents.h` from that build. Keep the runtime notices
-and build receipt with the distributed library.
+The report records installation from the local Git mirror. On Windows, pass
+`--windows-architecture x64` when running this consumer command directly.
 
 ## License
 
-This project is available under the [MIT License](LICENSE). [ThirdParty](ThirdParty)
-contains retained upstream and Rust runtime notices and their provenance. See
-[distribution checks](#distribution-checks) for the notices shipped with native libraries.
+This project is available under the [MIT License](LICENSE). The legacy fixture
+retains the [PresetKit license](ThirdParty/preset-kit/LICENSE).

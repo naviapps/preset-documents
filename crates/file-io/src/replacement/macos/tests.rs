@@ -115,6 +115,23 @@ fn approved_replacement_keeps_displaced_bytes_and_finder_tags() {
 }
 
 #[test]
+fn approved_replacement_rejects_oversized_writes_before_creating_recovery() {
+    let Some((root, path, approval)) = fixture() else {
+        return;
+    };
+    let maximum = NEW.len() - 1;
+    assert_eq!(
+        crate::replace_approved(&approval, NEW, maximum),
+        Err(Error::OutputTooLarge {
+            byte_count: NEW.len(),
+            maximum_byte_count: maximum,
+        })
+    );
+    assert_eq!(fs::read(&path).unwrap(), OLD);
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn approved_replacement_never_recreates_or_replaces_a_moved_destination() {
     let Some((root, path, approval)) = fixture() else {
         return;

@@ -1,9 +1,12 @@
 use preset_documents::{Error, MAXIMUM_BYTES};
-use preset_documents_file_io::{read, write_new};
+use preset_documents_file_io::{read, validate_write_size, write_new};
 use std::fs;
 
 #[test]
 fn rejected_write_sizes_keep_existing_and_absent_destinations_unchanged() {
+    for (size, maximum) in [(0, 3), (3, 3), (MAXIMUM_BYTES, MAXIMUM_BYTES)] {
+        assert_eq!(validate_write_size(size, maximum), Ok(()));
+    }
     let root = tempfile::tempdir().unwrap();
     let existing = root.path().join("existing.preset");
     let missing = root.path().join("missing.preset");
@@ -74,6 +77,26 @@ fn bounded_read_reports_the_first_excess_byte() {
         read(&file, MAXIMUM_BYTES + 1),
         Err(Error::InvalidConfiguration)
     );
+
+    let binary = b"\0\xffold";
+    fs::write(&file, binary).unwrap();
+    let saved = read(&file, binary.len()).unwrap();
+    fs::remove_file(&file).unwrap();
+    assert_eq!(saved, binary);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn approved_replacement_capture_is_unsupported_without_touching_the_file() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("preset.preset");
+    fs::write(&file, b"old").unwrap();
+    assert_eq!(
+        preset_documents_file_io::capture_replacement(&file),
+        Err(Error::ApprovedReplacementUnsupported)
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"old");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
