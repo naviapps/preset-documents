@@ -292,6 +292,10 @@ fn file_replies_keep_their_bytes_across_rejected_and_committed_writes() {
     let file_options = options(&file, original.len());
     let owner = Reply::call(5, b"", &file_options);
     assert_eq!(owner.view(), (0, original.as_slice()));
+    assert_eq!(
+        Reply::call(5, b"ignored", &file_options).view(),
+        (0, original.as_slice())
+    );
     let copied = owner.view().1.to_vec();
     assert_eq!(
         Reply::call(5, b"", &options(&file, 2)).view(),

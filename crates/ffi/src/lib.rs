@@ -8,6 +8,7 @@ use serde_json::value::RawValue;
 use std::{borrow::Cow, path::Path};
 
 const MAXIMUM_OPTIONS_BYTES: usize = 16 * 1024;
+const WRITE_NEW_FILE: u32 = 7;
 
 /// Native ABI version returned by `preset_documents_abi_version`.
 pub const PRESET_DOCUMENTS_ABI_VERSION: u32 = 5u32;
@@ -101,8 +102,8 @@ fn process<'a>(
     length: usize,
     borrow_data: impl FnOnce() -> &'a [u8],
 ) -> Result<Vec<u8>, Error> {
-    match operation {
-        2 | 3 | 11 | 15 => {
+    match (operation, options, length) {
+        (2 | 3 | 11 | 15, _, _) => {
             let Options {
                 format,
                 limits,
@@ -132,7 +133,7 @@ fn process<'a>(
                 ),
             }
         }
-        5 | 7 => {
+        (5 | WRITE_NEW_FILE, _, _) => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
             struct FileOptions {
@@ -145,44 +146,35 @@ fn process<'a>(
             if !path.is_absolute() {
                 return Err(Error::InvalidConfiguration);
             }
-            if operation == 5 {
+            if operation != WRITE_NEW_FILE {
                 return preset_documents_file_io::read(path, options.maximum_byte_count);
             }
             validate_write_size(length, options.maximum_byte_count)?;
             preset_documents_file_io::write_new(path, borrow_data(), options.maximum_byte_count)?;
             Ok(Vec::new())
         }
-        8 => {
-            if length != 0 {
-                return Err(Error::InvalidConfiguration);
-            }
+        (8, _, 0) => {
             let options: CaptureReplacementOptions = configuration_object(options)?;
             let revision = capture_replacement(replacement_path(&options.path)?)?;
             serde_json::to_vec(&revision).map_err(|_| Error::NativeFailure)
         }
-        10 => {
+        (10, _, 0) => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
             struct WriteBudget {
                 byte_count: usize,
                 maximum_byte_count: usize,
             }
-            if length != 0 {
-                return Err(Error::InvalidConfiguration);
-            }
             let budget: WriteBudget = configuration_object(options)?;
             validate_write_size(budget.byte_count, budget.maximum_byte_count)?;
             Ok(Vec::new())
         }
-        12 => {
-            if !options.is_empty() {
-                return Err(Error::InvalidConfiguration);
-            }
+        (12, [], _) => {
             let format: Format = configuration_object(borrow_data())?;
             format.validate()?;
             serde_json::to_vec(&format).map_err(|_| Error::NativeFailure)
         }
-        13 => {
+        (13, [], _) => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
             struct EncodePreflight<'a> {
@@ -190,18 +182,12 @@ fn process<'a>(
                 limits: &'a RawValue,
                 document_count: Option<usize>,
             }
-            if !options.is_empty() {
-                return Err(Error::InvalidConfiguration);
-            }
             let preflight: EncodePreflight<'_> = configuration_object(borrow_data())?;
             let limits: Limits = configuration_object(preflight.limits.get().as_bytes())?;
             limits.validate_document_count(preflight.document_count.unwrap_or_default())?;
             Ok(Vec::new())
         }
-        14 => {
-            if !options.is_empty() {
-                return Err(Error::InvalidConfiguration);
-            }
+        (14, [], _) => {
             let text = std::str::from_utf8(borrow_data()).map_err(|_| Error::InvalidDocument)?;
             let projection = preset_documents::project_metadata_timestamp(text)?;
             serde_json::to_vec(&projection).map_err(|_| Error::NativeFailure)
@@ -248,11 +234,12 @@ fn process<'a>(
 /// `invalidDocument`. Use a matching native library. The input text is unchanged.
 ///
 /// Optional file operations 5 and 7 take `{path,maximumByteCount}` options.
-/// Use an absolute UTF-8 path and a byte limit from 1 through 64 MiB. Operation 5
-/// reads bounded bytes with empty data. It follows symlinks to regular files,
-/// rejects Unix FIFOs without waiting for a writer and enforces the stream budget
-/// as the file grows. Operation 7 publishes a new file without replacement and
-/// reports `destinationAlreadyExists` on collision or `atomicNewUnsupported`
+/// Use an absolute UTF-8 path and a byte limit from 1 through 64 MiB. Pass empty
+/// data to operation 5. The dispatcher checks lengths and null pointers, then
+/// the read uses only options. It follows symlinks to regular files, rejects Unix
+/// FIFOs without waiting for a writer and enforces the stream budget as the file
+/// grows. Operation 7 publishes a new file without replacement and reports
+/// `destinationAlreadyExists` on collision or `atomicNewUnsupported`
 /// when the platform or volume lacks exclusive creation. Parent directories are
 /// never created. Operation 6 has been removed.
 ///
@@ -279,7 +266,7 @@ pub unsafe extern "C" fn preset_documents_process(
     options_length: usize,
 ) -> *mut Buffer {
     owned_result(|| {
-        if operation != 7 && length > preset_documents::MAXIMUM_BYTES {
+        if operation != WRITE_NEW_FILE && length > preset_documents::MAXIMUM_BYTES {
             return Err(Error::InputTooLarge {
                 byte_count: length,
                 maximum_byte_count: preset_documents::MAXIMUM_BYTES,
