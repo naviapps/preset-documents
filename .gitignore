@@ -6,8 +6,6 @@
 /Artifacts/
 /crates/ffi/include/preset_documents.h
 /crates/ffi/module.modulemap
-/bindings/dotnet/**/bin/
-/bindings/dotnet/**/obj/
 __pycache__/
 .DS_Store
 *.xcresult
