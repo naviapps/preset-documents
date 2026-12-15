@@ -345,24 +345,38 @@ fn deserialize_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer.deserialize_map(ObjectVisitor(std::marker::PhantomData))
 }
 
-struct BoundedCollection<'a, F> {
+struct BoundedCollection<'a> {
+    format: Option<&'a Format>,
     maximum_document_count: usize,
     exceeded: &'a mut bool,
-    visit: F,
 }
 
-impl<'de, F: FnMut(RecordedDocument<'de>)> Visitor<'de> for BoundedCollection<'_, F> {
-    type Value = ();
+impl<'de> Visitor<'de> for BoundedCollection<'_> {
+    type Value = Result<Vec<Document>, Error>;
 
     fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("an array of preset documents")
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(mut self, mut sequence: A) -> Result<Self::Value, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
+        let mut formats = Ok(());
+        let mut documents = Ok(Vec::new());
         for _ in 0..self.maximum_document_count {
-            match sequence.next_element::<Object<RecordedDocument>>()? {
-                Some(document) => (self.visit)(document.0),
-                None => return Ok(()),
+            let Some(Object(document)) = sequence.next_element::<Object<RecordedDocument>>()?
+            else {
+                return Ok(formats.and(documents));
+            };
+            // Continue checking the framing and subsequent versions after a body error.
+            if formats.is_ok() {
+                formats = document.validate_version(self.format);
+                if formats.is_ok()
+                    && let Ok(decoded) = &mut documents
+                {
+                    match document.into_document() {
+                        Ok(document) => decoded.push(document),
+                        Err(error) => documents = Err(error),
+                    }
+                }
             }
         }
         // SeqAccess detects the end of the array and invalid separators. If
@@ -370,7 +384,7 @@ impl<'de, F: FnMut(RecordedDocument<'de>)> Visitor<'de> for BoundedCollection<'_
         sequence.next_element_seed(ExcessDocument {
             exceeded: self.exceeded,
         })?;
-        Ok(())
+        Ok(formats.and(documents))
     }
 }
 
@@ -387,30 +401,17 @@ impl<'de> DeserializeSeed<'de> for ExcessDocument<'_> {
     }
 }
 
-fn visit_collection<'a>(
-    text: &'a str,
+fn decode_collection(
+    text: &str,
     format: Option<&Format>,
     maximum_document_count: usize,
-    mut visit: impl FnMut(RecordedDocument<'a>) -> Result<(), Error>,
-) -> Result<(), Error> {
+) -> Result<Vec<Document>, Error> {
     let mut exceeded = false;
-    let mut format_result = Ok(());
-    let mut document_result = Ok(());
     let mut deserializer = serde_json::Deserializer::from_str(text);
     let result = deserializer.deserialize_seq(BoundedCollection {
+        format,
         maximum_document_count,
         exceeded: &mut exceeded,
-        visit: |document: RecordedDocument<'a>| {
-            // Keep reading the accepted prefix after a deferred body error.
-            // Array framing and count win over the first format error, and
-            // every format error wins over metadata and output errors.
-            if format_result.is_ok() {
-                format_result = document.validate_version(format);
-                if format_result.is_ok() && document_result.is_ok() {
-                    document_result = visit(document);
-                }
-            }
-        },
     });
     if exceeded {
         return Err(Error::TooManyDocuments {
@@ -418,10 +419,9 @@ fn visit_collection<'a>(
             maximum_document_count,
         });
     }
-    result.map_err(|_| Error::InvalidDocument)?;
+    let documents = result.map_err(|_| Error::InvalidDocument)?;
     deserializer.end().map_err(|_| Error::InvalidDocument)?;
-    format_result?;
-    document_result
+    documents
 }
 
 /// Read saved JSON as UTF-8, UTF-16 or UTF-32. The byte budget applies before
@@ -585,12 +585,7 @@ pub fn decode(
     if matches!(root, Root::Document) {
         return Ok(vec![decode_document(&text, format)?.into_document()?]);
     }
-    let mut documents = Vec::new();
-    visit_collection(&text, format, limits.maximum_document_count, |document| {
-        documents.push(document.into_document()?);
-        Ok(())
-    })?;
-    Ok(documents)
+    decode_collection(&text, format, limits.maximum_document_count)
 }
 
 fn validate_decode_options(format: Option<&Format>, limits: &Limits) -> Result<(), Error> {
