@@ -8,7 +8,7 @@ rust_packages = ["preset-documents", "preset-documents-file-io"]
 [distribution.macos]
 commands = [
   ["cargo", "fetch", "--locked"],
-  ["mise", "run", "check-source"],
+  ["mise", "run", "check-rust"],
   ["sdk-tooling", "quality", "check"],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust"],
 ]
