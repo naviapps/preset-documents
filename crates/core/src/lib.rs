@@ -140,6 +140,15 @@ pub enum Root {
     Collection,
 }
 
+impl Root {
+    fn payload_parent_depth(self) -> usize {
+        match self {
+            Self::Document => 1,
+            Self::Collection => 2,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormatVersion {
@@ -492,20 +501,27 @@ fn check_input_size(byte_count: usize, maximum_byte_count: usize) -> Result<(), 
     Ok(())
 }
 
-fn check_strings_and_depth(text: &str, maximum_depth: usize) -> Result<(), Error> {
-    inspect_strings_and_depth(text, maximum_depth, |_, _, _| Ok(())).map(|_| ())
+fn check_strings_and_depth(text: &str, depth: usize, maximum_depth: usize) -> Result<(), Error> {
+    inspect_strings_and_depth(text, depth, maximum_depth, |_, _, _| Ok(())).map(|_| ())
+}
+
+fn check_depth(depth: usize, maximum_depth: usize) -> Result<(), Error> {
+    if depth > maximum_depth {
+        return Err(Error::NestingTooDeep { maximum_depth });
+    }
+    Ok(())
 }
 
 fn inspect_strings_and_depth(
     text: &str,
+    mut depth: usize,
     maximum_depth: usize,
     mut escaped_string: impl FnMut(usize, &str, &str) -> Result<(), Error>,
 ) -> Result<Option<usize>, Error> {
     #[derive(Deserialize)]
     struct StringToken<'a>(#[serde(borrow)] Cow<'a, str>);
 
-    let mut depth = 0;
-    let mut deepest = 0;
+    let mut deepest = depth;
     let mut cursor = 0;
     let mut last_quote = None;
     while let Some(byte) = text.as_bytes().get(cursor) {
@@ -535,9 +551,7 @@ fn inspect_strings_and_depth(
             }
             b'{' | b'[' => {
                 depth += 1;
-                if depth > maximum_depth {
-                    return Err(Error::NestingTooDeep { maximum_depth });
-                }
+                check_depth(depth, maximum_depth)?;
                 deepest = deepest.max(depth);
             }
             b'}' | b']' => depth = depth.saturating_sub(1),
@@ -604,7 +618,7 @@ fn validate_decode_options(format: Option<&Format>, limits: &Limits) -> Result<(
 fn input_text<'a>(input: &'a [u8], limits: &Limits) -> Result<Cow<'a, str>, Error> {
     check_input_size(input.len(), limits.maximum_byte_count)?;
     let text = text(input)?;
-    check_strings_and_depth(&text, limits.maximum_depth)?;
+    check_strings_and_depth(&text, 0, limits.maximum_depth)?;
     Ok(text)
 }
 
@@ -650,7 +664,7 @@ fn write_compact_payload(
     writer: &mut (impl io::Write + ?Sized),
 ) -> Result<usize, Error> {
     let mut cursor = 0;
-    let depth = inspect_strings_and_depth(text, usize::MAX, |start, literal, value| {
+    let depth = inspect_strings_and_depth(text, 0, usize::MAX, |start, literal, value| {
         if !needs_compact_escape(literal) {
             return Ok(());
         }
@@ -762,12 +776,11 @@ pub fn encode_typed_collection(
             maximum_byte_count: limits.maximum_byte_count,
         },
     )?;
-    // The serializer writes the envelope strings. The collection and document
-    // add two levels, and formatVersion and metadata each add one.
-    if !documents.is_empty() && 2 + payload_depth.max(1) > limits.maximum_depth {
-        return Err(Error::NestingTooDeep {
-            maximum_depth: limits.maximum_depth,
-        });
+    if !documents.is_empty() {
+        check_depth(
+            Root::Collection.payload_parent_depth() + payload_depth.max(1),
+            limits.maximum_depth,
+        )?;
     }
     Ok(output.into_owned())
 }
@@ -798,11 +811,15 @@ fn encode_preserving_payloads<'a>(
         root,
         CompactFormatter,
     )?;
-    // Caller-built Documents can contain raw JSON that the decoder never checked.
-    check_strings_and_depth(
-        std::str::from_utf8(&output).map_err(|_| Error::InvalidDocument)?,
-        limits.maximum_depth,
-    )?;
+    if !documents.is_empty() {
+        // Serde generates the envelope strings and the formatVersion and
+        // metadata objects. Only the verbatim payloads still need inspection.
+        let parent_depth = root.payload_parent_depth();
+        check_depth(parent_depth + 1, limits.maximum_depth)?;
+        for document in documents {
+            check_strings_and_depth(document.payload.get(), parent_depth, limits.maximum_depth)?;
+        }
+    }
     Ok(output)
 }
 

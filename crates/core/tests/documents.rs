@@ -1171,14 +1171,44 @@ fn invalid_recorded_identifiers_do_not_become_unbounded_mismatch_diagnostics() {
 }
 
 #[test]
-fn direct_encoding_rejects_unvalidated_raw_payload_strings() {
-    let limits = Limits::default();
-    let mut documents = decode(DOCUMENT, Some(&format()), &limits, Root::Document).unwrap();
-    documents[0].payload = serde_json::value::RawValue::from_string(r#""\ud800""#.into()).unwrap();
-    assert_eq!(
-        encode(&documents, &limits, Root::Document),
-        Err(Error::InvalidDocument)
-    );
+fn direct_encoding_checks_unvalidated_payloads_after_the_output_budget() {
+    for (root, maximum_depth, array_bytes) in [(Root::Document, 2, 0), (Root::Collection, 3, 2)] {
+        let mut limits = Limits {
+            maximum_depth,
+            ..Limits::default()
+        };
+        for (payload, error) in [
+            (r#"["\ud800",[]]"#, Error::InvalidDocument),
+            (r#"[["\ud800"]]"#, Error::NestingTooDeep { maximum_depth }),
+        ] {
+            let documents = [Document {
+                format_version: FormatVersion {
+                    identifier: format().identifier,
+                    version: 1,
+                },
+                metadata: Metadata::default(),
+                payload: serde_json::from_str(payload).unwrap(),
+            }];
+            let byte_count = serde_json::to_vec(&documents[0]).unwrap().len() + array_bytes;
+            for (maximum_byte_count, expected) in [
+                (1024, error),
+                (
+                    1,
+                    Error::OutputTooLarge {
+                        byte_count,
+                        maximum_byte_count: 1,
+                    },
+                ),
+            ] {
+                limits.maximum_byte_count = maximum_byte_count;
+                assert_eq!(encode(&documents, &limits, root), Err(expected.clone()));
+                assert_eq!(
+                    encode_reusing_input(&documents, DOCUMENT, &limits, root),
+                    Err(expected),
+                );
+            }
+        }
+    }
 }
 
 #[test]
