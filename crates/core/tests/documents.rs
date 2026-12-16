@@ -126,6 +126,7 @@ fn typed_collection_checks_compacted_size_before_nesting_depth() {
     let format = format();
     for (raw, compact, depth) in [
         (r#""\u005b\/""#, r#""[/""#, 3),
+        (r#""C:\\Temp\n""#, r#""C:\\Temp\n""#, 3),
         (
             r#"[ {"\u007b": "\u005b\"}\\\u005d\/"} ]"#,
             r#"[ {"{": "[\"}\\]/"} ]"#,
@@ -159,14 +160,16 @@ fn typed_collection_checks_compacted_size_before_nesting_depth() {
                 maximum_depth: limits.maximum_depth,
             })
         );
-        limits.maximum_byte_count -= 1;
-        assert_eq!(
-            encode_typed_collection(&documents, &format, &limits),
-            Err(Error::OutputTooLarge {
-                byte_count: expected.len(),
-                maximum_byte_count: limits.maximum_byte_count,
-            })
-        );
+        for maximum_byte_count in [expected.len() - 1, 1] {
+            limits.maximum_byte_count = maximum_byte_count;
+            assert_eq!(
+                encode_typed_collection(&documents, &format, &limits),
+                Err(Error::OutputTooLarge {
+                    byte_count: expected.len(),
+                    maximum_byte_count,
+                })
+            );
+        }
     }
 }
 
