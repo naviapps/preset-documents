@@ -630,13 +630,15 @@ impl Formatter for CompactPayloads<'_> {
         writer: &mut W,
         fragment: &str,
     ) -> io::Result<()> {
-        let compact = fragment.contains("\\u") || fragment.contains("\\/");
-        if !compact && fragment.len() > self.maximum_byte_count {
+        if fragment.len() > self.maximum_byte_count
+            && !fragment.contains("\\u")
+            && !fragment.contains("\\/")
+        {
             // This fragment already exceeds the budget and has no Unicode
             // escapes to validate. Let the writer count its bytes directly.
             return writer.write_all(fragment.as_bytes());
         }
-        let depth = write_compact_payload(fragment, compact, writer)
+        let depth = write_compact_payload(fragment, writer)
             .map_err(|_| io::Error::other("could not compact payload"))?;
         *self.deepest_payload = (*self.deepest_payload).max(depth);
         Ok(())
@@ -645,12 +647,11 @@ impl Formatter for CompactPayloads<'_> {
 
 fn write_compact_payload(
     text: &str,
-    compact: bool,
     writer: &mut (impl io::Write + ?Sized),
 ) -> Result<usize, Error> {
     let mut cursor = 0;
     let depth = inspect_strings_and_depth(text, usize::MAX, |start, literal, value| {
-        if !compact || !needs_compact_escape(literal) {
+        if !needs_compact_escape(literal) {
             return Ok(());
         }
         writer
