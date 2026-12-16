@@ -2,7 +2,10 @@
 //! selection and import/application policy belong to the host.
 use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::value::RawValue;
+use serde_json::{
+    ser::{CompactFormatter, Formatter},
+    value::RawValue,
+};
 use std::{borrow::Cow, io};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -497,11 +500,12 @@ fn inspect_strings_and_depth(
     text: &str,
     maximum_depth: usize,
     mut escaped_string: impl FnMut(usize, &str, &str) -> Result<(), Error>,
-) -> Result<bool, Error> {
+) -> Result<Option<usize>, Error> {
     #[derive(Deserialize)]
     struct StringToken<'a>(#[serde(borrow)] Cow<'a, str>);
 
     let mut depth = 0;
+    let mut deepest = 0;
     let mut cursor = 0;
     let mut last_quote = None;
     while let Some(byte) = text.as_bytes().get(cursor) {
@@ -513,7 +517,7 @@ fn inspect_strings_and_depth(
                 let last =
                     *last_quote.get_or_insert_with(|| cursor + last_unescaped_quote(remaining));
                 if cursor >= last {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 // RawValue does not validate payload string escapes. Read one
                 // complete token, borrowing plain text, before resuming the depth walk.
@@ -534,13 +538,14 @@ fn inspect_strings_and_depth(
                 if depth > maximum_depth {
                     return Err(Error::NestingTooDeep { maximum_depth });
                 }
+                deepest = deepest.max(depth);
             }
             b'}' | b']' => depth = depth.saturating_sub(1),
             _ => {}
         }
         cursor += 1;
     }
-    Ok(true)
+    Ok(Some(deepest))
 }
 
 // The tokenizer has already validated the escapes. Keep the long forms serde
@@ -614,40 +619,31 @@ fn decode_document<'a>(
     Ok(document)
 }
 
-struct EnvelopeFormatter {
-    compact_payload: bool,
+struct CompactPayloads<'a> {
+    maximum_depth: &'a mut usize,
 }
 
-impl serde_json::ser::Formatter for EnvelopeFormatter {
+impl Formatter for CompactPayloads<'_> {
     fn write_raw_fragment<W: ?Sized + io::Write>(
         &mut self,
         writer: &mut W,
         fragment: &str,
     ) -> io::Result<()> {
-        if self.compact_payload && has_compaction_candidate(fragment.as_bytes()) {
-            if let Ok(true) = write_compact_strings(fragment, writer) {
-                return Ok(());
-            }
-            return Err(io::Error::other("could not compact validated payload"));
-        }
-        writer.write_all(fragment.as_bytes())
+        let depth = write_compact_payload(fragment, writer)
+            .map_err(|_| io::Error::other("could not compact payload"))?;
+        *self.maximum_depth = (*self.maximum_depth).max(depth);
+        Ok(())
     }
 }
 
-fn has_compaction_candidate(input: &[u8]) -> bool {
-    input.contains(&b'\\')
-        && input
-            .windows(2)
-            .any(|pair| matches!(pair, [b'\\', b'/' | b'u']))
-}
-
-fn write_compact_strings(
+fn write_compact_payload(
     text: &str,
     writer: &mut (impl io::Write + ?Sized),
-) -> Result<bool, Error> {
+) -> Result<usize, Error> {
+    let compact = text.contains("\\u") || text.contains("\\/");
     let mut cursor = 0;
-    let complete = inspect_strings_and_depth(text, usize::MAX, |start, literal, value| {
-        if !needs_compact_escape(literal) {
+    let depth = inspect_strings_and_depth(text, usize::MAX, |start, literal, value| {
+        if !compact || !needs_compact_escape(literal) {
             return Ok(());
         }
         writer
@@ -656,14 +652,12 @@ fn write_compact_strings(
         serde_json::to_writer(&mut *writer, value).map_err(|_| Error::NativeFailure)?;
         cursor = start + literal.len();
         Ok(())
-    })?;
-    if !complete {
-        return Ok(false);
-    }
+    })?
+    .ok_or(Error::InvalidDocument)?;
     writer
         .write_all(&text.as_bytes()[cursor..])
         .map_err(|_| Error::NativeFailure)?;
-    Ok(true)
+    Ok(depth)
 }
 
 struct BoundedOutput<'a> {
@@ -738,7 +732,7 @@ impl io::Write for BoundedOutput<'_> {
 /// Normalizes the envelope to UTF-8 JSON without interpreting payload schemas.
 /// Output is checked independently because normalization may change byte length.
 pub fn encode(documents: &[Document], limits: &Limits, root: Root) -> Result<Vec<u8>, Error> {
-    encode_documents(documents, None, None, limits, root, false).map(Cow::into_owned)
+    encode_preserving_payloads(documents, None, limits, root).map(Cow::into_owned)
 }
 
 /// Write caller-built envelopes with borrowed JSON payloads and compact string escapes.
@@ -748,15 +742,25 @@ pub fn encode_typed_collection(
     format: &Format,
     limits: &Limits,
 ) -> Result<Vec<u8>, Error> {
-    encode_documents(
+    let mut payload_depth = 0;
+    let output = encode_documents(
         documents,
         None,
         Some(format),
         limits,
         Root::Collection,
-        true,
-    )
-    .map(Cow::into_owned)
+        CompactPayloads {
+            maximum_depth: &mut payload_depth,
+        },
+    )?;
+    // The serializer writes the envelope strings. The collection and document
+    // add two levels, and formatVersion and metadata each add one.
+    if !documents.is_empty() && 2 + payload_depth.max(1) > limits.maximum_depth {
+        return Err(Error::NestingTooDeep {
+            maximum_depth: limits.maximum_depth,
+        });
+    }
+    Ok(output.into_owned())
 }
 
 /// Normalize a host-reviewed collection or document, reusing its original
@@ -768,7 +772,29 @@ pub fn encode_reusing_input<'a>(
     limits: &Limits,
     root: Root,
 ) -> Result<Cow<'a, [u8]>, Error> {
-    encode_documents(documents, Some(input), None, limits, root, false)
+    encode_preserving_payloads(documents, Some(input), limits, root)
+}
+
+fn encode_preserving_payloads<'a>(
+    documents: &[Document],
+    matching_input: Option<&'a [u8]>,
+    limits: &Limits,
+    root: Root,
+) -> Result<Cow<'a, [u8]>, Error> {
+    let output = encode_documents(
+        documents,
+        matching_input,
+        None,
+        limits,
+        root,
+        CompactFormatter,
+    )?;
+    // Caller-built Documents can contain raw JSON that the decoder never checked.
+    check_strings_and_depth(
+        std::str::from_utf8(&output).map_err(|_| Error::InvalidDocument)?,
+        limits.maximum_depth,
+    )?;
+    Ok(output)
 }
 
 fn encode_documents<'a, Payload: Serialize>(
@@ -777,7 +803,7 @@ fn encode_documents<'a, Payload: Serialize>(
     format: Option<&Format>,
     limits: &Limits,
     root: Root,
-    compact_payload: bool,
+    formatter: impl Formatter,
 ) -> Result<Cow<'a, [u8]>, Error> {
     validate_decode_options(format, limits)?;
     for document in documents {
@@ -792,21 +818,14 @@ fn encode_documents<'a, Payload: Serialize>(
         matching_input,
         ..BoundedOutput::new(limits.maximum_byte_count)
     };
-    let mut serializer =
-        serde_json::Serializer::with_formatter(&mut output, EnvelopeFormatter { compact_payload });
+    let mut serializer = serde_json::Serializer::with_formatter(&mut output, formatter);
     match root {
         Root::Document if documents.len() == 1 => documents[0].serialize(&mut serializer),
         Root::Document => return Err(Error::InvalidDocument),
         Root::Collection => documents.serialize(&mut serializer),
     }
     .map_err(|_| Error::InvalidDocument)?;
-    let output = output.finish()?;
-    // Caller-built Documents can contain raw JSON that the decoder never checked.
-    check_strings_and_depth(
-        std::str::from_utf8(&output).map_err(|_| Error::InvalidDocument)?,
-        limits.maximum_depth,
-    )?;
-    Ok(output)
+    output.finish()
 }
 
 #[cfg(test)]

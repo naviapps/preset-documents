@@ -122,6 +122,55 @@ fn typed_collection_compacts_string_escapes_and_preserves_other_lexemes() {
 }
 
 #[test]
+fn typed_collection_checks_compacted_size_before_nesting_depth() {
+    let format = format();
+    for (raw, compact, depth) in [
+        (r#""\u005b\/""#, r#""[/""#, 3),
+        (
+            r#"[ {"\u007b": "\u005b\"}\\\u005d\/"} ]"#,
+            r#"[ {"{": "[\"}\\]/"} ]"#,
+            4,
+        ),
+    ] {
+        let documents = [Document {
+            format_version: FormatVersion {
+                identifier: format.identifier.clone(),
+                version: 1,
+            },
+            metadata: Metadata::default(),
+            payload: serde_json::from_str(raw).unwrap(),
+        }];
+        let expected = format!(
+            r#"[{{"formatVersion":{{"identifier":"com.example.presets","version":1}},"metadata":{{}},"payload":{compact}}}]"#
+        );
+        let mut limits = Limits {
+            maximum_byte_count: expected.len(),
+            maximum_depth: depth,
+            ..Limits::default()
+        };
+        assert_eq!(
+            encode_typed_collection(&documents, &format, &limits).unwrap(),
+            expected.as_bytes()
+        );
+        limits.maximum_depth -= 1;
+        assert_eq!(
+            encode_typed_collection(&documents, &format, &limits),
+            Err(Error::NestingTooDeep {
+                maximum_depth: limits.maximum_depth,
+            })
+        );
+        limits.maximum_byte_count -= 1;
+        assert_eq!(
+            encode_typed_collection(&documents, &format, &limits),
+            Err(Error::OutputTooLarge {
+                byte_count: expected.len(),
+                maximum_byte_count: limits.maximum_byte_count,
+            })
+        );
+    }
+}
+
+#[test]
 fn slash_rich_typed_exports_use_the_compact_four_mib_budget() {
     const MAXIMUM: usize = 4 * 1024 * 1024;
     const PREFIX: &str = concat!(
@@ -1125,6 +1174,27 @@ fn direct_encoding_rejects_unvalidated_raw_payload_strings() {
     documents[0].payload = serde_json::value::RawValue::from_string(r#""\ud800""#.into()).unwrap();
     assert_eq!(
         encode(&documents, &limits, Root::Document),
+        Err(Error::InvalidDocument)
+    );
+}
+
+#[test]
+fn malformed_typed_payload_unicode_precedes_output_budget_errors() {
+    let format = format();
+    let documents = [r#""\/""#, r#"{"\ud800":true}"#].map(|payload| Document {
+        format_version: FormatVersion {
+            identifier: format.identifier.clone(),
+            version: 1,
+        },
+        metadata: Metadata::default(),
+        payload: serde_json::from_str(payload).unwrap(),
+    });
+    let limits = Limits {
+        maximum_byte_count: 1,
+        ..Limits::default()
+    };
+    assert_eq!(
+        encode_typed_collection(&documents, &format, &limits),
         Err(Error::InvalidDocument)
     );
 }
