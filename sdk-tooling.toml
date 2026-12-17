@@ -1,5 +1,5 @@
 [tooling]
-revision = "5433a7ca9d0e442f29e7be863c2064273453aae5"
+revision = "4f3283170231104d78a90a13321791cde532e3be"
 
 [checks.rust_c]
 git_url = "https://github.com/naviapps/preset-documents.git"
