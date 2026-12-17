@@ -683,7 +683,7 @@ fn write_compact_payload(
 }
 
 struct BoundedOutput<'a> {
-    bytes: Vec<u8>,
+    bytes: Option<Vec<u8>>,
     matching_input: Option<&'a [u8]>,
     byte_count: usize,
     maximum: usize,
@@ -692,25 +692,37 @@ struct BoundedOutput<'a> {
 impl<'a> BoundedOutput<'a> {
     fn new(maximum: usize) -> Self {
         Self {
-            bytes: Vec::new(),
+            bytes: Some(Vec::new()),
             matching_input: None,
             byte_count: 0,
             maximum,
         }
     }
 
-    fn finish(self) -> Result<Cow<'a, [u8]>, Error> {
+    fn check_size(&self) -> Result<(), Error> {
         if self.byte_count > self.maximum {
             return Err(Error::OutputTooLarge {
                 byte_count: self.byte_count,
                 maximum_byte_count: self.maximum,
             });
         }
-        match self.matching_input {
-            Some(input) if self.byte_count == input.len() => Ok(Cow::Borrowed(input)),
-            Some(input) => Ok(Cow::Owned(input[..self.byte_count].to_vec())),
-            None => Ok(Cow::Owned(self.bytes)),
-        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Cow<'a, [u8]>, Error> {
+        self.check_size()?;
+        Ok(match self.matching_input {
+            Some(input) => matching_bytes(input, self.byte_count),
+            None => Cow::Owned(self.bytes.expect("encoding retains unmatched bytes")),
+        })
+    }
+}
+
+fn matching_bytes(input: &[u8], byte_count: usize) -> Cow<'_, [u8]> {
+    if byte_count == input.len() {
+        Cow::Borrowed(input)
+    } else {
+        Cow::Owned(input[..byte_count].to_vec())
     }
 }
 
@@ -720,7 +732,7 @@ impl io::Write for BoundedOutput<'_> {
         self.byte_count = self.byte_count.saturating_add(bytes.len());
         if self.byte_count > self.maximum {
             // Keep counting for the typed error without retaining rejected output.
-            self.bytes = Vec::new();
+            self.bytes = None;
             self.matching_input = None;
             return Ok(bytes.len());
         }
@@ -732,17 +744,17 @@ impl io::Write for BoundedOutput<'_> {
             // The serializer can pass the original payload slice through unchanged.
             return Ok(bytes.len());
         }
-        if self.byte_count > self.bytes.capacity() {
-            let capacity = self
-                .byte_count
-                .max(self.bytes.capacity() * 2)
-                .min(self.maximum);
-            self.bytes.reserve_exact(capacity - self.bytes.len());
+        let input = self.matching_input.take();
+        if let Some(output) = &mut self.bytes {
+            if self.byte_count > output.capacity() {
+                let capacity = self.byte_count.max(output.capacity() * 2).min(self.maximum);
+                output.reserve_exact(capacity - output.len());
+            }
+            if let Some(input) = input {
+                output.extend_from_slice(&input[..start]);
+            }
+            output.extend_from_slice(bytes);
         }
-        if let Some(input) = self.matching_input.take() {
-            self.bytes.extend_from_slice(&input[..start]);
-        }
-        self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
@@ -765,9 +777,9 @@ pub fn encode_typed_collection(
     limits: &Limits,
 ) -> Result<Vec<u8>, Error> {
     let mut payload_depth = 0;
-    let output = encode_documents(
+    let mut output = BoundedOutput::new(limits.maximum_byte_count);
+    encode_documents(
         documents,
-        None,
         Some(format),
         limits,
         Root::Collection,
@@ -775,7 +787,9 @@ pub fn encode_typed_collection(
             deepest_payload: &mut payload_depth,
             maximum_byte_count: limits.maximum_byte_count,
         },
+        &mut output,
     )?;
+    let output = output.finish()?;
     if !documents.is_empty() {
         check_depth(
             Root::Collection.payload_parent_depth() + payload_depth.max(1),
@@ -797,20 +811,73 @@ pub fn encode_reusing_input<'a>(
     encode_preserving_payloads(documents, Some(input), limits, root)
 }
 
+/// Validate a verbatim-payload encoding against all output limits without
+/// storing unmatched bytes. The admitted documents remain borrowed until
+/// the caller encodes them or discards the admission.
+pub fn admit_encoding<'documents, 'input>(
+    documents: &'documents [Document],
+    input: &'input [u8],
+    limits: &Limits,
+    root: Root,
+) -> Result<AdmittedEncoding<'documents, 'input>, Error> {
+    let mut output = BoundedOutput {
+        bytes: None,
+        matching_input: Some(input),
+        byte_count: 0,
+        maximum: limits.maximum_byte_count,
+    };
+    encode_documents(documents, None, limits, root, CompactFormatter, &mut output)?;
+    output.check_size()?;
+    validate_raw_payloads(documents, limits, root)?;
+    Ok(AdmittedEncoding {
+        documents,
+        matching_input: output.matching_input,
+        byte_count: output.byte_count,
+        root,
+    })
+}
+
+/// An encoding whose byte count and verbatim payloads have passed admission.
+#[derive(Debug)]
+pub struct AdmittedEncoding<'documents, 'input> {
+    documents: &'documents [Document],
+    matching_input: Option<&'input [u8]>,
+    byte_count: usize,
+    root: Root,
+}
+
+impl<'input> AdmittedEncoding<'_, 'input> {
+    /// Materialize the admitted bytes, borrowing an identical input.
+    pub fn into_bytes(self) -> Result<Cow<'input, [u8]>, Error> {
+        if let Some(input) = self.matching_input {
+            return Ok(matching_bytes(input, self.byte_count));
+        }
+        let mut output = BoundedOutput {
+            bytes: Some(Vec::with_capacity(self.byte_count)),
+            ..BoundedOutput::new(self.byte_count)
+        };
+        serialize_documents(self.documents, self.root, CompactFormatter, &mut output)?;
+        output.finish()
+    }
+}
+
 fn encode_preserving_payloads<'a>(
     documents: &[Document],
     matching_input: Option<&'a [u8]>,
     limits: &Limits,
     root: Root,
 ) -> Result<Cow<'a, [u8]>, Error> {
-    let output = encode_documents(
-        documents,
+    let mut output = BoundedOutput {
         matching_input,
-        None,
-        limits,
-        root,
-        CompactFormatter,
-    )?;
+        ..BoundedOutput::new(limits.maximum_byte_count)
+    };
+    encode_documents(documents, None, limits, root, CompactFormatter, &mut output)?;
+    let output = output.finish()?;
+    validate_raw_payloads(documents, limits, root)?;
+    Ok(output)
+}
+
+fn validate_raw_payloads(documents: &[Document], limits: &Limits, root: Root) -> Result<(), Error> {
     if !documents.is_empty() {
         // Serde generates the envelope strings and the formatVersion and
         // metadata objects. Only the verbatim payloads still need inspection.
@@ -820,17 +887,17 @@ fn encode_preserving_payloads<'a>(
             check_strings_and_depth(document.payload.get(), parent_depth, limits.maximum_depth)?;
         }
     }
-    Ok(output)
+    Ok(())
 }
 
-fn encode_documents<'a, Payload: Serialize>(
+fn encode_documents<Payload: Serialize>(
     documents: &[Document<Payload>],
-    matching_input: Option<&'a [u8]>,
     format: Option<&Format>,
     limits: &Limits,
     root: Root,
     formatter: impl Formatter,
-) -> Result<Cow<'a, [u8]>, Error> {
+    output: &mut impl io::Write,
+) -> Result<(), Error> {
     validate_decode_options(format, limits)?;
     for document in documents {
         validate_version(
@@ -840,18 +907,22 @@ fn encode_documents<'a, Payload: Serialize>(
         )?;
     }
     limits.check_document_count(documents.len())?;
-    let mut output = BoundedOutput {
-        matching_input,
-        ..BoundedOutput::new(limits.maximum_byte_count)
-    };
-    let mut serializer = serde_json::Serializer::with_formatter(&mut output, formatter);
+    serialize_documents(documents, root, formatter, output)
+}
+
+fn serialize_documents<Payload: Serialize>(
+    documents: &[Document<Payload>],
+    root: Root,
+    formatter: impl Formatter,
+    output: &mut impl io::Write,
+) -> Result<(), Error> {
+    let mut serializer = serde_json::Serializer::with_formatter(output, formatter);
     match root {
         Root::Document if documents.len() == 1 => documents[0].serialize(&mut serializer),
         Root::Document => return Err(Error::InvalidDocument),
         Root::Collection => documents.serialize(&mut serializer),
     }
-    .map_err(|_| Error::InvalidDocument)?;
-    output.finish()
+    .map_err(|_| Error::InvalidDocument)
 }
 
 #[cfg(test)]
@@ -864,11 +935,12 @@ mod tests {
         let mut output = BoundedOutput::new(9);
         output.write_all(b"12345678").unwrap();
         output.write_all(b"9").unwrap();
-        assert_eq!(output.bytes, b"123456789");
-        assert!(output.bytes.capacity() <= 9);
+        let bytes = output.bytes.as_ref().unwrap();
+        assert_eq!(bytes, b"123456789");
+        assert!(bytes.capacity() <= 9);
         output.write_all(&[b'x'; 8192]).unwrap();
         output.write_all(b"tail").unwrap();
         assert_eq!(output.byte_count, 9 + 8192 + 4);
-        assert_eq!(output.bytes.capacity(), 0);
+        assert!(output.bytes.is_none());
     }
 }
