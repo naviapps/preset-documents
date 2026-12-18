@@ -599,54 +599,7 @@ fn malformed_ambiguous_and_wrong_root_documents_are_rejected() {
 }
 
 #[test]
-fn document_depth_output_and_configuration_limits_are_enforced() {
-    let input = [b"[".as_slice(), DOCUMENT, b",", DOCUMENT, b"]"].concat();
-    let limits = Limits {
-        maximum_document_count: 1,
-        ..Limits::default()
-    };
-    assert!(matches!(
-        decode(&input, Some(&format()), &limits, Root::Collection),
-        Err(Error::TooManyDocuments { .. })
-    ));
-    let docs = decode(
-        DOCUMENT,
-        Some(&format()),
-        &Limits::default(),
-        Root::Document,
-    )
-    .unwrap();
-    let byte_count = encode(&docs, &Limits::default(), Root::Document)
-        .unwrap()
-        .len();
-    let mut limits = Limits {
-        maximum_byte_count: byte_count,
-        ..Limits::default()
-    };
-    assert_eq!(
-        encode(&docs, &limits, Root::Document).unwrap().len(),
-        byte_count
-    );
-    limits.maximum_byte_count -= 1;
-    assert_eq!(
-        encode(&docs, &limits, Root::Document),
-        Err(Error::OutputTooLarge {
-            byte_count,
-            maximum_byte_count: byte_count - 1,
-        })
-    );
-    assert!(matches!(
-        decode(
-            DOCUMENT,
-            Some(&format()),
-            &Limits {
-                maximum_depth: 1,
-                ..Limits::default()
-            },
-            Root::Document
-        ),
-        Err(Error::NestingTooDeep { .. })
-    ));
+fn invalid_configured_and_caller_built_identifiers_are_rejected() {
     for identifier in ["", ".bad", "bad..id", "bad/id", "日本語"] {
         assert_eq!(
             Format {

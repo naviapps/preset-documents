@@ -662,12 +662,12 @@ impl<'a> BoundedOutput<'a> {
         Ok(())
     }
 
-    fn finish(self) -> Result<Cow<'a, [u8]>, Error> {
-        self.check_size()?;
-        Ok(match self.matching_input {
+    fn into_bytes(self) -> Cow<'a, [u8]> {
+        debug_assert!(self.byte_count <= self.maximum);
+        match self.matching_input {
             Some(input) => matching_bytes(input, self.byte_count),
             None => Cow::Owned(self.bytes.expect("encoding retains unmatched bytes")),
-        })
+        }
     }
 }
 
@@ -742,14 +742,14 @@ pub fn encode_typed_collection(
         },
         &mut output,
     )?;
-    let output = output.finish()?;
+    output.check_size()?;
     if !documents.is_empty() {
         check_depth(
             Root::Collection.payload_parent_depth() + payload_depth.max(1),
             limits.maximum_depth,
         )?;
     }
-    Ok(output.into_owned())
+    Ok(output.into_bytes().into_owned())
 }
 
 /// Normalize a host-reviewed collection or document, reusing its original
@@ -779,9 +779,7 @@ pub fn admit_encoding<'documents, 'input>(
         byte_count: 0,
         maximum: limits.maximum_byte_count,
     };
-    encode_documents(documents, None, limits, root, CompactFormatter, &mut output)?;
-    output.check_size()?;
-    validate_raw_payloads(documents, limits, root)?;
+    encode_verbatim_payloads(documents, limits, root, &mut output)?;
     Ok(AdmittedEncoding {
         documents,
         matching_input: output.matching_input,
@@ -810,7 +808,8 @@ impl<'input> AdmittedEncoding<'_, 'input> {
             ..BoundedOutput::new(self.byte_count)
         };
         serialize_documents(self.documents, self.root, CompactFormatter, &mut output)?;
-        output.finish()
+        output.check_size()?;
+        Ok(output.into_bytes())
     }
 }
 
@@ -824,13 +823,18 @@ fn encode_preserving_payloads<'a>(
         matching_input,
         ..BoundedOutput::new(limits.maximum_byte_count)
     };
-    encode_documents(documents, None, limits, root, CompactFormatter, &mut output)?;
-    let output = output.finish()?;
-    validate_raw_payloads(documents, limits, root)?;
-    Ok(output)
+    encode_verbatim_payloads(documents, limits, root, &mut output)?;
+    Ok(output.into_bytes())
 }
 
-fn validate_raw_payloads(documents: &[Document], limits: &Limits, root: Root) -> Result<(), Error> {
+fn encode_verbatim_payloads(
+    documents: &[Document],
+    limits: &Limits,
+    root: Root,
+    output: &mut BoundedOutput<'_>,
+) -> Result<(), Error> {
+    encode_documents(documents, None, limits, root, CompactFormatter, output)?;
+    output.check_size()?;
     if !documents.is_empty() {
         // Serde generates the envelope strings and the formatVersion and
         // metadata objects. Only the verbatim payloads still need inspection.
