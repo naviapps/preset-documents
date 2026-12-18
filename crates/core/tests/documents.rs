@@ -127,6 +127,8 @@ fn typed_collection_checks_compacted_size_before_nesting_depth() {
     for (raw, compact, depth) in [
         (r#""\u005b\/""#, r#""[/""#, 3),
         (r#""C:\\Temp\n""#, r#""C:\\Temp\n""#, 3),
+        (r#""\\u005b\\/""#, r#""\\u005b\\/""#, 3),
+        (r#""\u0000\u000b\u001f""#, r#""\u0000\u000b\u001f""#, 3),
         (
             r#"[ {"\u007b": "\u005b\"}\\\u005d\/"} ]"#,
             r#"[ {"{": "[\"}\\]/"} ]"#,

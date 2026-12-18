@@ -562,18 +562,10 @@ fn inspect_strings_and_depth(
     Ok(Some(deepest))
 }
 
-// The tokenizer has already validated the escapes. Keep the long forms serde
-// uses for controls without a short escape, and rewrite other long escapes.
-fn needs_compact_escape(mut literal: &str) -> bool {
-    while let Some((_, escape)) = literal.split_once('\\') {
-        literal = match escape.as_bytes() {
-            [b'u', b'0', b'0', b'0', b'0'..=b'7' | b'b' | b'e' | b'f', ..]
-            | [b'u', b'0', b'0', b'1', b'0'..=b'9' | b'a'..=b'f', ..] => &escape[5..],
-            [b'/' | b'u', ..] => return true,
-            _ => &escape[1..],
-        };
-    }
-    false
+// Reserializing can only change Unicode and slash escapes. Matches inside
+// escaped backslashes and canonical control escapes can be rewritten as-is.
+fn may_compact_escapes(text: &str) -> bool {
+    text.contains(r"\u") || text.contains(r"\/")
 }
 
 fn last_unescaped_quote(text: &str) -> usize {
@@ -644,10 +636,7 @@ impl Formatter for CompactPayloads<'_> {
         writer: &mut W,
         fragment: &str,
     ) -> io::Result<()> {
-        if fragment.len() > self.maximum_byte_count
-            && !fragment.contains("\\u")
-            && !fragment.contains("\\/")
-        {
+        if fragment.len() > self.maximum_byte_count && !may_compact_escapes(fragment) {
             // This fragment already exceeds the budget and has no Unicode
             // escapes to validate. Let the writer count its bytes directly.
             return writer.write_all(fragment.as_bytes());
@@ -665,7 +654,7 @@ fn write_compact_payload(
 ) -> Result<usize, Error> {
     let mut cursor = 0;
     let depth = inspect_strings_and_depth(text, 0, usize::MAX, |start, literal, value| {
-        if !needs_compact_escape(literal) {
+        if !may_compact_escapes(literal) {
             return Ok(());
         }
         writer
