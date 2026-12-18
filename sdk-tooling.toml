@@ -1,5 +1,5 @@
 [tooling]
-revision = "4f3283170231104d78a90a13321791cde532e3be"
+revision = "a971f8b62a7e2fa03c060250d6f7ea42caeb6652"
 
 [checks.rust_c]
 git_url = "https://github.com/naviapps/preset-documents.git"
@@ -8,11 +8,25 @@ rust_packages = ["preset-documents", "preset-documents-file-io"]
 [distribution.macos]
 commands = [
   ["sdk-tooling", "quality", "check"],
+  [
+    "cargo",
+    "fetch",
+    "--locked",
+    "--manifest-path",
+    "{tooling-rust}/crates/cargo-registry/Cargo.toml",
+  ],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust"],
 ]
 
 [distribution.windows]
 commands = [
   ["rustup", "install", "--no-self-update"],
+  [
+    "cargo",
+    "fetch",
+    "--locked",
+    "--manifest-path",
+    "{tooling-rust}/crates/cargo-registry/Cargo.toml",
+  ],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust", "--windows-architecture", "x64"],
 ]

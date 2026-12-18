@@ -180,8 +180,10 @@ gh workflow run check-sdk-distribution.yml -R naviapps/sdk-tooling \
   -f sdk=preset-documents -f "revision=$(git rev-parse HEAD)"
 ```
 
-Use a complete, verified repository or bundle when the SDK checkout is shallow.
-Choose a new `--evidence` path outside the checkout:
+Before running the consumer directly, prepare the [pinned registry helper's
+locked dependencies](https://github.com/naviapps/sdk-tooling/blob/main/docs/REFERENCE.md#git-and-registry-rust-packages)
+in the producer Cargo home. Use a complete, verified repository or bundle when
+the SDK checkout is shallow. Choose a new `--evidence` path outside the checkout:
 
 ```sh
 mise run sdk-tooling -- rust-c-consumers --language rust --revision FULL_40_CHARACTER_CURRENT_COMMIT_ID \
