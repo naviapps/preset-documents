@@ -7,7 +7,7 @@ use serde_json::{
     value::RawValue,
 };
 use std::{borrow::Cow, io};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use time::OffsetDateTime;
 
 pub const MAXIMUM_BYTES: usize = 64 * 1024 * 1024;
 
@@ -205,7 +205,7 @@ pub struct Metadata {
 /// Split seconds at nanosecond precision without changing the caller's epoch.
 /// The fraction is nonnegative and may carry into the whole seconds. Non-finite
 /// seconds have no timestamp parts.
-pub fn timestamp_parts(seconds: f64) -> Option<(f64, u32)> {
+fn timestamp_parts(seconds: f64) -> Option<(f64, u32)> {
     if !seconds.is_finite() {
         return None;
     }
@@ -238,44 +238,6 @@ pub fn metadata_timestamp_from_epoch_seconds(
         return Err(Error::InvalidDocument);
     }
     Ok(date)
-}
-
-/// The portable creation time and the data a host needs to project its date type.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MetadataTimestampProjection {
-    pub canonical: String,
-    pub unix_seconds: i64,
-    pub nanoseconds: u32,
-    pub offset_seconds: i32,
-    pub has_subnanosecond_precision: bool,
-}
-
-/// Uses the document codec's RFC3339 rules without changing the caller's text.
-/// The instant uses the same nanosecond precision as saved metadata.
-pub fn project_metadata_timestamp(text: &str) -> Result<MetadataTimestampProjection, Error> {
-    let date = OffsetDateTime::parse(text, &Rfc3339).map_err(|_| Error::InvalidDocument)?;
-    let canonical = date.format(&Rfc3339).map_err(|_| Error::NativeFailure)?;
-    // Parsing accepts further fractional digits and truncates to nine. Report
-    // discarded nonzero digits so exact host types can decline the projection.
-    let has_subnanosecond_precision = text
-        .as_bytes()
-        .get(19..)
-        .and_then(|tail| tail.strip_prefix(b"."))
-        .is_some_and(|fraction| {
-            fraction
-                .iter()
-                .take_while(|digit| digit.is_ascii_digit())
-                .skip(9)
-                .any(|&digit| digit != b'0')
-        });
-    Ok(MetadataTimestampProjection {
-        canonical,
-        unix_seconds: date.unix_timestamp(),
-        nanoseconds: date.nanosecond(),
-        offset_seconds: date.offset().whole_seconds(),
-        has_subnanosecond_precision,
-    })
 }
 
 #[derive(Debug, Serialize)]

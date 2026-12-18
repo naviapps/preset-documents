@@ -323,8 +323,6 @@ fn rfc3339_metadata_round_trips_in_documents_and_collections() {
     let mut input_collection = Vec::new();
     let mut canonical_collection = Vec::new();
     for case in cases {
-        let projection = project_metadata_timestamp(&case.input).unwrap();
-        assert_eq!(projection.canonical, case.canonical, "{}", case.input);
         let input = timestamp_document(&case.input);
         let canonical = timestamp_document(&case.canonical);
         verify(&input, &canonical, Root::Document);
@@ -339,17 +337,20 @@ fn rfc3339_metadata_round_trips_in_documents_and_collections() {
 }
 
 #[test]
-fn timestamp_projection_returns_floor_seconds_and_preserves_precision_evidence() {
-    let projection = project_metadata_timestamp("1970-01-01 00:00:00.0000001001+00:30").unwrap();
-    assert_eq!(projection.unix_seconds, -1800);
-    assert_eq!(projection.nanoseconds, 100);
-    assert_eq!(projection.offset_seconds, 1800);
-    assert!(projection.has_subnanosecond_precision);
-    let exact = project_metadata_timestamp("1970-01-01t00:00:00.0000001000z").unwrap();
-    assert_eq!(exact.unix_seconds, 0);
-    assert_eq!(exact.nanoseconds, 100);
-    assert_eq!(exact.offset_seconds, 0);
-    assert!(!exact.has_subnanosecond_precision);
+fn decoded_timestamps_preserve_offsets_and_truncate_to_nanoseconds() {
+    let format = format();
+    let limits = Limits::default();
+    for (timestamp, unix_seconds, offset_seconds) in [
+        ("1970-01-01 00:00:00.0000001001+00:30", -1800, 1800),
+        ("1970-01-01t00:00:00.0000001000z", 0, 0),
+    ] {
+        let input = timestamp_document(timestamp);
+        let documents = decode(input.as_bytes(), Some(&format), &limits, Root::Document).unwrap();
+        let date = documents[0].metadata.created_at.unwrap();
+        assert_eq!(date.unix_timestamp(), unix_seconds);
+        assert_eq!(date.nanosecond(), 100);
+        assert_eq!(date.offset().whole_seconds(), offset_seconds);
+    }
 }
 
 #[test]
@@ -399,13 +400,6 @@ fn invalid_rfc3339_metadata_is_never_coerced_into_a_date() {
     let rejected = timestamp_corpus().rejected;
     assert!(!rejected.is_empty());
     for timestamp in rejected {
-        assert!(
-            matches!(
-                project_metadata_timestamp(&timestamp),
-                Err(Error::InvalidDocument)
-            ),
-            "{timestamp:?}"
-        );
         let document = timestamp_document(&timestamp);
         let collection = format!("[{document}]");
         let format = format();

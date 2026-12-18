@@ -26,11 +26,11 @@ explicit positive inclusive range. Metadata has optional `id`, `title`, `created
 Unknown envelope/metadata fields are ignored. Known duplicate fields, malformed
 Unicode/JSON and invalid timestamps are rejected. Payload validation belongs to
 the host; its decoder failures must not masquerade as native or format errors.
-Rust uses the same timestamp rules for authored and saved documents. The
-timestamp projection exposes normalized RFC3339 text, nanosecond fractions
-and offsets. Rust hosts can convert their own epoch-relative seconds to UTC
-metadata with `metadata_timestamp_from_epoch_seconds`. Conversion rounds to
-nanoseconds before shifting the epoch.
+Rust decodes `createdAt` into `Metadata::created_at` as an `OffsetDateTime` with
+nanosecond precision and the stored offset. Encoding writes normalized RFC3339
+text. Rust hosts can convert their own epoch-relative seconds to UTC metadata
+with `metadata_timestamp_from_epoch_seconds`. Conversion rounds to nanoseconds
+before shifting the epoch.
 
 JSON output is UTF-8. Saved UTF-8 (including BOM), UTF-16 and UTF-32 documents are
 read strictly. Original input and normalized output have separate byte checks;
@@ -168,9 +168,9 @@ Use the SDK workflow for workspace tests at the candidate commit. From a clean,
 committed checkout, run `mise run check-distribution` on macOS or Windows x64.
 The [distribution plan](sdk-tooling.toml) runs repository-wide lint on macOS
 and an independent Rust client on both platforms. The client resolves the exact
-SDK Git commit with its own lockfile and checks UInt64 and Unicode round-trips,
-typed document errors and create-only collisions. Its fresh Cargo cache needs
-registry access.
+SDK Git commit with its own lockfile and checks UInt64, Unicode and timestamp
+round-trips, typed document errors and create-only collisions. Its fresh Cargo
+cache needs registry access.
 
 Run the same plan on public hosted runners by dispatching the SDK Tooling
 workflow with the full SDK commit SHA on `main`:
