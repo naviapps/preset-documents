@@ -276,21 +276,23 @@ impl RecordedDocument<'_> {
     }
 
     fn into_document(self) -> Result<Document, Error> {
+        let metadata = match self.metadata {
+            Some(raw) => {
+                let Object(metadata) =
+                    serde_json::from_str(raw.get()).map_err(|_| Error::InvalidDocument)?;
+                metadata
+            }
+            None => Metadata::default(),
+        };
         Ok(Document {
             format_version: FormatVersion {
                 identifier: self.format_version.identifier.into_owned(),
                 version: self.format_version.version,
             },
-            metadata: decode_metadata(self.metadata).map_err(|_| Error::InvalidDocument)?,
+            metadata,
             payload: self.payload.to_owned(),
         })
     }
-}
-
-fn decode_metadata(raw: Option<&RawValue>) -> serde_json::Result<Metadata> {
-    raw.map(|value| serde_json::from_str::<Object<Metadata>>(value.get()).map(|value| value.0))
-        .transpose()
-        .map(Option::unwrap_or_default)
 }
 
 #[derive(Deserialize)]
