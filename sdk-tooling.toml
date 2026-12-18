@@ -7,8 +7,6 @@ rust_packages = ["preset-documents", "preset-documents-file-io"]
 
 [distribution.macos]
 commands = [
-  ["cargo", "fetch", "--locked"],
-  ["mise", "run", "check-rust"],
   ["sdk-tooling", "quality", "check"],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust"],
 ]
@@ -16,6 +14,5 @@ commands = [
 [distribution.windows]
 commands = [
   ["rustup", "install", "--no-self-update"],
-  ["cargo", "test", "--workspace", "--locked", "--target", "x86_64-pc-windows-msvc"],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust", "--windows-architecture", "x64"],
 ]

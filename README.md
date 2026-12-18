@@ -164,11 +164,13 @@ Add a focused stable Rust test when an input exposes a regression.
 
 ### Distribution checks
 
-From a clean, committed checkout, run `mise run check-distribution` on macOS or
-Windows x64. The [distribution plan](sdk-tooling.toml) runs the workspace tests
-and an independent Rust client that resolves the exact SDK Git commit with its
-own lockfile. The client checks UInt64 and Unicode round-trips, typed document
-errors and create-only collisions. Its fresh Cargo cache needs registry access.
+Use the SDK workflow for workspace tests at the candidate commit. From a clean,
+committed checkout, run `mise run check-distribution` on macOS or Windows x64.
+The [distribution plan](sdk-tooling.toml) runs repository-wide lint on macOS
+and an independent Rust client on both platforms. The client resolves the exact
+SDK Git commit with its own lockfile and checks UInt64 and Unicode round-trips,
+typed document errors and create-only collisions. Its fresh Cargo cache needs
+registry access.
 
 Run the same plan on public hosted runners by dispatching the SDK Tooling
 workflow with the full SDK commit SHA on `main`:

@@ -27,12 +27,6 @@ description = "Check Rust formatting, lint and tests"
 alias = "check"
 run = [
   "cargo fmt --all -- --check",
-  { task = "check-rust" },
-]
-
-[tasks.check-rust]
-description = "Lint and test the locked Rust workspace"
-run = [
   "cargo clippy --workspace --all-targets --locked --offline -- -D warnings",
   "cargo test --workspace --locked --offline",
 ]
