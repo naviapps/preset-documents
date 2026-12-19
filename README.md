@@ -186,7 +186,7 @@ in the producer Cargo home. Use a complete, verified repository or bundle when
 the SDK checkout is shallow. Choose a new `--evidence` path outside the checkout:
 
 ```sh
-mise run sdk-tooling -- rust-c-consumers --language rust --revision FULL_40_CHARACTER_CURRENT_COMMIT_ID \
+mise run sdk-tooling -- rust-consumers --revision FULL_40_CHARACTER_CURRENT_COMMIT_ID \
   --git-source /absolute/verified/preset-documents.git \
   --evidence /absolute/owned-artifacts/preset-installed-consumers.json
 ```
