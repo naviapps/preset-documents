@@ -58,6 +58,14 @@ pub enum Error {
     ApprovedReplacementUnsupported,
 }
 
+impl std::fmt::Display for Error {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+impl std::error::Error for Error {}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Format {
@@ -765,52 +773,15 @@ pub fn encode_reusing_input<'a>(
 }
 
 /// Validate a verbatim-payload encoding against all output limits without
-/// storing unmatched bytes. The admitted documents remain borrowed until
-/// the caller encodes them or discards the admission.
-pub fn admit_encoding<'documents, 'input>(
-    documents: &'documents [Document],
-    input: &'input [u8],
-    limits: &Limits,
-    root: Root,
-) -> Result<AdmittedEncoding<'documents, 'input>, Error> {
+/// allocating encoded bytes or comparing them with the input.
+pub fn validate_encoding(documents: &[Document], limits: &Limits, root: Root) -> Result<(), Error> {
     let mut output = BoundedOutput {
         bytes: None,
-        matching_input: Some(input),
+        matching_input: None,
         byte_count: 0,
         maximum: limits.maximum_byte_count,
     };
-    encode_verbatim_payloads(documents, limits, root, &mut output)?;
-    Ok(AdmittedEncoding {
-        documents,
-        matching_input: output.matching_input,
-        byte_count: output.byte_count,
-        root,
-    })
-}
-
-/// An encoding whose byte count and verbatim payloads have passed admission.
-#[derive(Debug)]
-pub struct AdmittedEncoding<'documents, 'input> {
-    documents: &'documents [Document],
-    matching_input: Option<&'input [u8]>,
-    byte_count: usize,
-    root: Root,
-}
-
-impl<'input> AdmittedEncoding<'_, 'input> {
-    /// Materialize the admitted bytes, borrowing an identical input.
-    pub fn into_bytes(self) -> Result<Cow<'input, [u8]>, Error> {
-        if let Some(input) = self.matching_input {
-            return Ok(matching_bytes(input, self.byte_count));
-        }
-        let mut output = BoundedOutput {
-            bytes: Some(Vec::with_capacity(self.byte_count)),
-            ..BoundedOutput::new(self.byte_count)
-        };
-        serialize_documents(self.documents, self.root, CompactFormatter, &mut output)?;
-        output.check_size()?;
-        Ok(output.into_bytes())
-    }
+    encode_verbatim_payloads(documents, limits, root, &mut output)
 }
 
 fn encode_preserving_payloads<'a>(

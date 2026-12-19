@@ -46,6 +46,8 @@ payload JSON. `encode_reusing_input` borrows the original bytes when the result
 matches them exactly. Callers building a collection can pass borrowed JSON
 payloads to `encode_typed_collection`, which compacts payload string escapes
 before measuring its output.
+Use `validate_encoding` to check an edited collection or document against the
+same output limits without allocating encoded bytes.
 
 Collection reads enforce the document count while parsing: the first excess
 element is rejected before its envelope and opaque payload are materialized. The

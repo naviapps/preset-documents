@@ -1155,17 +1155,14 @@ fn direct_encoding_checks_unvalidated_payloads_after_the_output_budget() {
                     encode_reusing_input(&documents, DOCUMENT, &limits, root),
                     Err(expected.clone()),
                 );
-                assert_eq!(
-                    admit_encoding(&documents, DOCUMENT, &limits, root).unwrap_err(),
-                    expected,
-                );
+                assert_eq!(validate_encoding(&documents, &limits, root), Err(expected),);
             }
         }
     }
 }
 
 #[test]
-fn admitted_encoding_retains_matching_input_and_emits_checked_bytes_on_demand() {
+fn validation_and_reused_encoding_enforce_the_same_output_limits() {
     use std::borrow::Cow;
 
     let limits = Limits::default();
@@ -1176,18 +1173,18 @@ fn admitted_encoding_retains_matching_input_and_emits_checked_bytes_on_demand() 
         different[1] = b' ';
         let mut with_trailing_bytes = expected.clone();
         with_trailing_bytes.push(b' ');
+        let exact = Limits {
+            maximum_byte_count: expected.len(),
+            ..Limits::default()
+        };
+        assert_eq!(validate_encoding(&documents, &exact, root), Ok(()));
         for input in [
             expected.as_slice(),
             &expected[..expected.len() - 1],
             &different,
             &with_trailing_bytes,
         ] {
-            let exact = Limits {
-                maximum_byte_count: expected.len(),
-                ..Limits::default()
-            };
-            let admitted = admit_encoding(&documents, input, &exact, root).unwrap();
-            let encoded = admitted.into_bytes().unwrap();
+            let encoded = encode_reusing_input(&documents, input, &exact, root).unwrap();
             assert_eq!(encoded.as_ref(), expected);
             assert_eq!(matches!(encoded, Cow::Borrowed(_)), input == expected);
         }
